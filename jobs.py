@@ -414,7 +414,80 @@ def run_try(ctx):
 
 
 # ------------------------------------------------------------------ the worker
-HANDLERS = {"refresh": run_refresh, "try": run_try}
+def run_feedback(ctx):
+    """Write the strict feedback for each person with the model (same facts and format as the rules-based version)."""
+    import feedback
+    db, p = ctx.db, ctx.params
+    if not scoring.api_key_present():
+        raise ValueError("ANTHROPIC_API_KEY is not set on the server")
+    since, until = _window(p)
+    uids = p.get("uids") or [r[0] for r in db.execute(
+        "SELECT DISTINCT p.author_uid FROM v_pr p JOIN users u ON u.uid=p.author_uid WHERE u.is_bot=0 AND p.overall IS NOT NULL "
+        "AND COALESCE(p.kind,'change')='change' AND substr(COALESCE(p.activity_at,p.created_at),1,10) BETWEEN ? AND ?", (since, until))]
+    files, h, _ = skill.active(db)
+    prompt = skill.feedback_prompt(files)
+    model = p.get("model") or control.get_setting(db, "feedback_model") or "claude-sonnet-5-5"
+    effort = p.get("effort") or "medium"
+    if model not in routing.catalog()["models"]:
+        raise ValueError(f"unknown model {model}")
+    client = scoring._client()
+    summary = {"written": 0, "skipped": [], "failed": [], "model": model, "people": len(uids)}
+    ctx.progress(0, len(uids), force=True)
+    for uid in uids:
+        if ctx.cancelled():
+            return "cancelled", summary
+        f = feedback.build(db, uid, since, until)
+        if not f or not f["process"]["scored_prs"]:
+            summary["skipped"].append(uid)
+        else:
+            try:
+                text, usage = feedback.write_ai(client, model, effort, prompt, f)
+                cost = routing.cost_usd(model, usage)
+                feedback.save_ai_note(db, uid, since, until, text, model, h, cost, ctx.job.get("created_by"))
+                db.commit()
+                ctx.add({"usage": usage, "cost_usd": cost})
+                summary["written"] += 1
+                ctx.log(f"wrote strict feedback for {f['person']['name']}" + (f" (${cost:.3f})" if cost else ""))
+            except Exception as e:
+                summary["failed"].append({"person": f["person"]["name"], "error": f"{type(e).__name__}: {e}"[:300]})
+                ctx.log(f"{f['person']['name']}: {type(e).__name__}: {e}", "warn")
+        ctx.progress(ctx.done + 1)
+    ctx.progress(force=True)
+    return "done", summary
+
+
+def run_repo_audit(ctx):
+    """Audit the settings, rules and CI of the chosen repos (read-only GitHub calls) and store the result."""
+    import repo_audit
+    db, p = ctx.db, ctx.params
+    repos = _repo_filter(p, db)
+    if not repos:
+        raise ValueError("no repos: pick repos or track some on the Repos page")
+    gh = _github()
+    summary = {"audited": 0, "failed": {}, "repos": repos, "scores": {}}
+    ctx.progress(0, len(repos), force=True)
+    for name in repos:
+        if ctx.cancelled():
+            return "cancelled", summary
+        ctx.log(f"auditing {name}")
+        try:
+            facts = repo_audit.collect(gh, db, name, int(p.get("days") or 90))
+            res = repo_audit.evaluate(facts)
+            repo_audit.save(db, facts, res, ctx.job.get("id"))
+            db.commit()
+            summary["audited"] += 1
+            summary["scores"][name] = f"{res['grade']} {res['score']}"
+            ctx.log(f"{name}: {res['grade']} ({res['score']}), {sum(res['counts'].values())} problems, {len(res['permission_gaps'])} unreadable checks")
+        except (Exception, SystemExit) as e:
+            db.rollback()
+            summary["failed"][name] = str(e)[:300]
+            ctx.log(f"{name}: {e}", "error")
+        ctx.progress(ctx.done + 1)
+    ctx.progress(force=True)
+    return "done", summary
+
+
+HANDLERS = {"refresh": run_refresh, "try": run_try, "feedback": run_feedback, "repo_audit": run_repo_audit}
 
 
 class JobRunner(threading.Thread):

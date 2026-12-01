@@ -1,5 +1,5 @@
 """Minimal read-only GitHub client (stdlib only). Needs a token with read access to the repos."""
-import json, os, subprocess, time, urllib.request, urllib.error
+import http.client, json, os, subprocess, time, urllib.request, urllib.error
 from pathlib import Path
 
 API = os.environ.get("GITHUB_API", "https://api.github.com")
@@ -34,6 +34,11 @@ class GitHub:
             try:
                 with urllib.request.urlopen(req, timeout=60) as r:
                     return r.read()
+            except (http.client.IncompleteRead, http.client.RemoteDisconnected, ConnectionError, TimeoutError) as e:                              # a dropped connection is transient: back off and retry
+                if attempt == 4:
+                    raise SystemExit(f"GitHub connection kept failing for {url}: {type(e).__name__}")
+                time.sleep(3 * (attempt + 1))
+                continue
             except urllib.error.HTTPError as e:
                 body = e.read().decode(errors="replace")
                 if e.code in (502, 503, 504) or (e.code in (403, 429) and "rate limit" in body.lower()):
@@ -42,7 +47,32 @@ class GitHub:
                     time.sleep(min(wait, 900))
                     continue
                 raise SystemExit(f"GitHub API {e.code} for {url}: {body[:300]}")
+            except urllib.error.URLError as e:                              # a dropped connection is transient: back off and retry
+                if attempt == 4:
+                    raise SystemExit(f"GitHub connection kept failing for {url}: {type(e).__name__}")
+                time.sleep(3 * (attempt + 1))
+                continue
         raise SystemExit(f"GitHub API kept failing for {url}")
+
+    def probe(self, path, accept="application/vnd.github+json"):
+        """One read-only GET that never raises: returns (http_status, body_text). Status 0 means the network failed.
+        Used by the repo audit, where 403/404 are answers (\"token lacks permission\", \"feature is off\"), not errors."""
+        url = path if path.startswith("http") else f"{API}{path}"
+        for attempt in range(3):
+            req = urllib.request.Request(url, headers={"Authorization": f"Bearer {self.token}", "Accept": accept,
+                                                       "User-Agent": "pr-audit", "X-GitHub-Api-Version": "2022-11-28"})
+            try:
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    return r.status, r.read().decode("utf-8", errors="replace")
+            except urllib.error.HTTPError as e:
+                body = e.read().decode("utf-8", errors="replace")
+                if (e.code in (502, 503, 504) or (e.code in (403, 429) and "rate limit" in body.lower())) and attempt < 2:
+                    time.sleep(5 * (attempt + 1))
+                    continue
+                return e.code, body
+            except (http.client.HTTPException, ConnectionError, TimeoutError, urllib.error.URLError):
+                time.sleep(2 * (attempt + 1))
+        return 0, ""
 
     def graphql(self, query, variables):
         out = json.loads(self._req(f"{API}/graphql", json.dumps({"query": query, "variables": variables}).encode()))
@@ -179,6 +209,41 @@ def all_pr_commits(gh, full_name, node):
         commits += [c["commit"] for c in data["nodes"]]
         page = data["pageInfo"]
     return commits
+
+
+BRANCH_HISTORY_QUERY = """
+query($owner:String!, $name:String!, $ref:String!, $since:GitTimestamp!, $until:GitTimestamp!, $cursor:String) {
+  repository(owner:$owner, name:$name) {
+    ref(qualifiedName:$ref) { target { ... on Commit {
+      history(first: 100, since: $since, until: $until, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          oid message authoredDate additions deletions
+          author { email name user { login databaseId } }
+          authors(first: 5) { nodes { email name user { login databaseId } } }
+          associatedPullRequests(first: 10) { totalCount nodes { number headRefName } }
+        }
+      }
+    } } }
+  }
+}"""
+
+
+def iter_branch_commits(gh, full_name, branch, since, until):
+    """Commits on one named branch in the window (newest first). Returns nothing if the branch does not exist."""
+    owner, name = full_name.split("/", 1)
+    cursor = None
+    while True:
+        repo = gh.graphql(BRANCH_HISTORY_QUERY, {"owner": owner, "name": name, "ref": f"refs/heads/{branch}", "cursor": cursor,
+                                                 "since": f"{since}T00:00:00Z", "until": f"{until}T23:59:59Z"})["repository"]
+        ref = repo and repo["ref"]
+        if not ref or not ref.get("target"):
+            return
+        hist = ref["target"]["history"]
+        yield from hist["nodes"]
+        if not hist["pageInfo"]["hasNextPage"]:
+            return
+        cursor = hist["pageInfo"]["endCursor"]
 
 
 def iter_default_branch_commits(gh, full_name, since, until):

@@ -15,17 +15,18 @@
   python audit.py score    --engine llm --collect --repos o/a  # collect, then score via ANTHROPIC_API_KEY (routing + skill)
   python audit.py score    --engine llm --estimate             # what would be scored, and the estimated cost
   python audit.py backup   --out audit-backup.db               # consistent copy of the database
+  python audit.py report   --people login1 login2 --out exports   # PDF report per person (+ --eml --email login=addr --cc addr: unsent drafts)
 Environment: AUDIT_DB, GITHUB_TOKEN, GITHUB_ORG, ANTHROPIC_API_KEY, HOST, PORT, PUBLIC_URL, GITHUB_OAUTH_CLIENT_ID /
              GITHUB_OAUTH_CLIENT_SECRET, AUDIT_SESSION_SECRET, ADMIN_USERS, VIEWER_USERS, VIEWER_PASSWORD,
              DASHBOARD_USERS / DASHBOARD_PASSWORD (basic login = admin), AUDIT_READONLY=1 (see README.md).
 """
-import argparse, datetime, json, os, sys
+import argparse, datetime, json, os, re, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True   # keep the folder free of __pycache__
 sys.path.insert(0, str(HERE))
-import store  # noqa: E402
+import store, control  # noqa: E402
 
 MAX_DIFF_CHARS = 100_000
 
@@ -111,6 +112,8 @@ def collect(db, gh, full_name, since, until):
             store.upsert_commit(db, repo_id, {**row, "direct_push": 1})
             store.set_coauthors(db, repo_id, row["sha"], row["coauthors"], row["author_uid"])
             stats["direct_pushes"] += 1
+    stats["reclassified"] = store.reclassify_direct(db, repo_id)
+    collect_branches(db, gh, full_name, repo_id, since, until)
     store.classify_promotions(db, repo_id)
     stats["promotions"] = db.execute("SELECT count(*) FROM pull_requests WHERE repo_id=? AND kind='promotion'", (repo_id,)).fetchone()[0]
     stats["rework_candidates"] = store.propose_rework(db, repo_id)
@@ -119,6 +122,33 @@ def collect(db, gh, full_name, since, until):
                                      (repo_id,)).fetchone()[0]
     db.commit()
     return stats
+
+
+def collect_branches(db, gh, full_name, repo_id, since, until):
+    """Repos that keep one long-lived branch per app/deployment: read the commits of each such branch.
+    A commit counts as reviewed when a PR from a feature branch contains it; a PR between two deployment branches is a promotion."""
+    import github
+    wanted = [b for b in control.list_branches(db, full_name) if b["enabled"]]
+    if not wanted:
+        return
+    deploy = {b["branch"] for b in wanted} | {db.execute("SELECT default_branch FROM repos WHERE id=?", (repo_id,)).fetchone()[0]}
+    for b in wanted:
+        name = b["branch"]
+        db.execute("DELETE FROM branch_commits WHERE repo_id=? AND branch=? AND authored_at>=? AND authored_at<=?", (repo_id, name, f"{since}T00:00:00Z", f"{until}T23:59:59Z"))
+        n = 0
+        for c in github.iter_branch_commits(gh, full_name, name, since, until):
+            prs = (c["associatedPullRequests"].get("nodes") or [])
+            feature = [p for p in prs if p.get("headRefName") not in deploy]
+            is_merge = c["message"].startswith("Merge ")
+            row = commit_row(db, c)
+            db.execute("INSERT OR REPLACE INTO branch_commits(repo_id, branch, sha, author_uid, authored_at, message, is_merge, via_pr) VALUES (?,?,?,?,?,?,?,?)",
+                       (repo_id, name, row["sha"], row["author_uid"], row["authored_at"], row["message"], int(is_merge), feature[0]["number"] if feature else None))
+            if not feature and not is_merge:
+                store.upsert_commit(db, repo_id, {**row, "direct_push": 1})
+                store.set_coauthors(db, repo_id, row["sha"], row["coauthors"], row["author_uid"])
+            n += 1
+        print(f"  {full_name}@{name}: {n} commit(s) in the window", flush=True)
+    db.commit()
 
 
 def commit_row(db, c):
@@ -200,6 +230,87 @@ def cmd_score(db, args, db_path=None):
     print(json.dumps({"status": job["status"], "error": job["error"], "cost_usd": job["cost_usd"], **(job["summary"] or {})}, indent=1))
     if job["status"] == "failed":
         raise SystemExit(1)
+
+
+def cmd_report(db, args):
+    """PDF report per person (strict feedback + scorecard), and optionally unsent e-mail drafts (.eml) to open in Outlook."""
+    import re, feedback, report
+    since, until = window(args)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    emails = dict(x.split("=", 1) for x in (args.email or []))
+    greet = dict(x.split("=", 1) for x in (args.greet or []))
+    replies = dict(x.split("=", 1) for x in (args.reply_id or []))
+    page_rows = []
+    for who in args.people:
+        row = db.execute("SELECT uid FROM users WHERE lower(login)=lower(?) OR uid=?", (who, who)).fetchone()
+        f = feedback.build(db, row[0], since, until) if row else None
+        if not f or not f["process"]["scored_prs"]:
+            print(f"{who}: nothing to report (unknown person or no scored PRs in the period)")
+            continue
+        unscored = f["process"]["owned_prs"] - f["process"]["scored_prs"]
+        pdf = report.build_pdf(f, unscored, org=os.environ.get("GITHUB_ORG"))
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", f["person"]["name"])
+        fname = f"Code_review_report_{safe}_{until}.pdf"
+        (out / fname).write_bytes(pdf)
+        line = f"{who}: {fname} ({len(pdf) // 1024} KB, {f['process']['scored_prs']} scored PRs, {unscored} not scored yet)"
+        if args.eml and emails.get(who):
+            to = [emails[who]]
+            cc = [c for c in (args.cc or []) if c.lower() not in {t.lower() for t in to}]
+            first = greet.get(who) or f["person"]["name"].split()[0]
+            body = (f"Hi {first},\n\nThe attachment was missing from my earlier email, \"Code review report: {first} ({since} to {until})\". Your code review report is attached to this one. "
+                    "It sets out the mistakes found, where you are below the team, and what must change by the next review, with a target for each.\n\n"
+                    "Please read it before we meet and come ready to answer the questions at the end.\n\nRegards,\n" + (args.from_name or "")
+                    if args.followup and not args.body_text else args.body_text if args.body_text else
+                    f"Hi {first},\n\nAttached is your code review report for {since} to {until}, based on the automated review of your pull requests. "
+                    "It sets out the mistakes found, where you are below the team, and what must change by the next review, with a target for each.\n\n"
+                    "Please read it before we meet and come ready to answer the questions at the end.\n\nRegards,\n" + (args.from_name or ""))
+            draft = report.write_eml(out / f"DRAFT_{safe}.eml", to, cc, f"Code review report: {first} ({since} to {until})" + (" - attachment" if args.followup and not args.body_text else ""), body, pdf, fname,
+                                     in_reply_to=replies.get(who))
+            line += f" -> draft to {to[0]}, cc {len(cc)}"
+            page_rows.append({"name": f["person"]["name"], "to": to[0], "cc": cc, "pdf": fname,
+                              "subject": f"Code review report: {first} ({since} to {until})" + (" - attachment" if args.followup and not args.body_text else ""), "body": body})
+        print(line)
+    if page_rows and not args.followup:                  # the mailto page cannot attach the PDF: never use it for a follow-up
+        print("send page:", report.write_mailto_page(out / "SEND_DRAFTS.html", page_rows))
+
+
+GENERATED = re.compile(r"(^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|Pipfile\.lock|composer\.lock|Gemfile\.lock|go\.sum|bun\.lockb)$|\.snap$|\.min\.(js|css)$|\.map$|\.(svg|png|jpe?g|gif|ico|woff2?|ttf|pdf)$|(^|/)(dist|build|\.next|__generated__)/|\.generated\.", re.I)
+
+
+def cmd_sizes(db, args):
+    """For big PRs that touch generated files, ask GitHub for the per-file line counts and store the size without them."""
+    import github
+    gh = github.GitHub(github.load_token())
+    done = 0
+    for r in db.execute("SELECT p.id, p.number, p.head_sha, p.files, p.additions + p.deletions total, rp.full_name repo FROM pull_requests p JOIN repos rp ON rp.id=p.repo_id "
+                        "WHERE p.additions + p.deletions > 800 AND COALESCE(p.kind,'change')='change' "
+                        "AND NOT EXISTS (SELECT 1 FROM pr_sizes s WHERE s.pr_id=p.id AND s.head_sha=p.head_sha)").fetchall():
+        paths = json.loads(r["files"] or "[]")
+        if not any(GENERATED.search(x) for x in paths):
+            db.execute("INSERT OR REPLACE INTO pr_sizes VALUES (?,?,?,?,?)", (r["id"], r["head_sha"], r["total"], r["total"], "[]"))
+            continue
+        files, page = [], 1
+        while page <= 30:
+            st, body = gh.probe(f"/repos/{r['repo']}/pulls/{r['number']}/files?per_page=100&page={page}")
+            if st != 200:
+                files = None
+                break
+            batch = json.loads(body)
+            files += batch
+            if len(batch) < 100:
+                break
+            page += 1
+        if files is None:
+            print(f"{r['repo']}#{r['number']}: could not read the file list; left as is", flush=True)
+            continue
+        ex = [{"file": f["filename"], "lines": f["additions"] + f["deletions"]} for f in files if GENERATED.search(f["filename"])]
+        total = sum(f["additions"] + f["deletions"] for f in files)
+        db.execute("INSERT OR REPLACE INTO pr_sizes VALUES (?,?,?,?,?)", (r["id"], r["head_sha"], total, total - sum(e["lines"] for e in ex), json.dumps(ex[:10])))
+        db.commit(); done += 1
+        print(f"{r['repo']}#{r['number']}: {total} lines, {total - sum(e['lines'] for e in ex)} without generated files", flush=True)
+    db.commit()
+    print(f"sized {done} PR(s)")
 
 
 def cmd_backup(db_path, out):
@@ -342,6 +453,21 @@ def main():
     sc.add_argument("--max-usd", type=float, default=None, help="stop once this much has been spent")
     sc.add_argument("--estimate", action="store_true", help="only print what would be scored and the estimated cost")
     b = sub.add_parser("backup", help="consistent copy of the database"); b.add_argument("--out", required=True)
+    rp2 = sub.add_parser("report", help="PDF report per person (and unsent e-mail drafts)")
+    rp2.add_argument("--people", nargs="+", required=True, help="GitHub logins")
+    rp2.add_argument("--months", type=int, default=3); rp2.add_argument("--since"); rp2.add_argument("--until")
+    rp2.add_argument("--out", default="exports"); rp2.add_argument("--eml", action="store_true", help="also write an unsent .eml draft per person")
+    rp2.add_argument("--email", action="append", help="login=address (repeat)"); rp2.add_argument("--cc", action="append", help="address to copy on every draft (repeat)")
+    rp2.add_argument("--greet", action="append", help="login=First name used in the greeting (repeat)"); rp2.add_argument("--from-name", default="")
+    rp2.add_argument("--followup", action="store_true", help="drafts say the attachment was missing from the earlier email")
+    rp2.add_argument("--body-text", help="use exactly this as the whole message body (e.g. PFA); the subject then stays exactly as in the earlier email")
+    rp2.add_argument("--reply-id", action="append", help="login=<Message-ID of the earlier email> so the draft joins that conversation (repeat)")
+    bp = sub.add_parser("branches", help="repos that keep one branch per app/deployment: list or set the branches to review")
+    bp.add_argument("--repo"); bp.add_argument("--set", nargs="*", metavar="Label=branch", help="replace the list, e.g. Hayat=HayatAppSubmit")
+    sub.add_parser("sizes", help="PR sizes without lockfiles and other generated files (read-only GitHub calls)")
+    ra = sub.add_parser("repo-audit", help="check repos for branch rules, CI, security and hygiene (read-only GitHub calls)")
+    ra.add_argument("--repos", nargs="*", help="owner/name (default: every repo already in the database)"); ra.add_argument("--days", type=int, default=90)
+    ra.add_argument("--show", action="store_true", help="print the to-do list afterwards")
     m = sub.add_parser("merge-users"); m.add_argument("from_uid"); m.add_argument("into_uid")
     args = ap.parse_args()
 
@@ -371,8 +497,37 @@ def main():
         since, _ = window(args)
         for r in active_repos(github.GitHub(github.load_token()), args.org, since, verbose=True):
             print(r)
+    elif args.cmd == "branches":
+        if args.set is not None:
+            if not args.repo:
+                raise SystemExit("--set needs --repo owner/name")
+            control.set_branches(db, parse_repo(args.repo), [{"label": x.split("=", 1)[0], "branch": x.split("=", 1)[-1]} for x in args.set])
+            db.commit()
+        for b in control.list_branches(db, parse_repo(args.repo) if args.repo else None):
+            print(f"{b['full_name']}  {b['label']:<12} {b['branch']}")
+    elif args.cmd == "sizes":
+        cmd_sizes(db, args)
+    elif args.cmd == "repo-audit":
+        import github, repo_audit
+        gh = github.GitHub(github.load_token())
+        names = [parse_repo(r) for r in args.repos] if args.repos else [r[0] for r in db.execute("SELECT full_name FROM repos ORDER BY full_name")]
+        for name in names:
+            try:
+                facts = repo_audit.collect(gh, db, name, args.days)
+                res = repo_audit.evaluate(facts)
+                repo_audit.save(db, facts, res)
+                db.commit()
+                print(f"{name}: {res['grade']} {res['score']}  coverage {res['coverage']}%  failing {res['counts']}", flush=True)
+            except (Exception, SystemExit) as e:
+                db.rollback()
+                print(f"{name}: FAILED {e}", flush=True)
+        if args.show:
+            for g in repo_audit.latest(db)["todo"]:
+                print(f"[{g['severity']}] {g['title']} - {len(g['repos'])} repo(s): {g['action'] or ''}")
     elif args.cmd == "people":
         cmd_people(db)
+    elif args.cmd == "report":
+        cmd_report(db, args)
     elif args.cmd == "pending":
         cmd_pending(db, args)
     elif args.cmd == "score":

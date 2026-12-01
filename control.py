@@ -35,6 +35,27 @@ def add_tracked(db, full_name, who=None, enabled=True):
                "ON CONFLICT(full_name) DO UPDATE SET enabled=excluded.enabled", (full_name, int(enabled), who, now()))
 
 
+def list_branches(db, full_name=None):
+    q, a = "SELECT full_name, branch, label, enabled FROM tracked_branches", ()
+    if full_name:
+        q, a = q + " WHERE full_name=?", (full_name,)
+    return [dict(r) for r in db.execute(q + " ORDER BY full_name, label, branch", a)]
+
+
+def set_branches(db, full_name, items):
+    """items: [{branch, label}]. Replaces the repo's list."""
+    if not REPO_RE.match(full_name or ""):
+        raise ValueError("not a repo name (owner/name)")
+    clean = []
+    for it in items:
+        b = str(it.get("branch") or "").strip()
+        if not b or len(b) > 200 or any(c in b for c in " ~^:?*[\\"):
+            raise ValueError(f"not a branch name: {b!r}")
+        clean.append((full_name, b, str(it.get("label") or b)[:60], int(it.get("enabled", True))))
+    db.execute("DELETE FROM tracked_branches WHERE full_name=?", (full_name,))
+    db.executemany("INSERT INTO tracked_branches(full_name, branch, label, enabled) VALUES (?,?,?,?)", clean)
+
+
 def remove_tracked(db, full_name):
     db.execute("DELETE FROM tracked_repos WHERE full_name=?", (full_name,))
 

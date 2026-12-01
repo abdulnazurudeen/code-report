@@ -8,10 +8,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     AUDIT_DB=/data/audit.db HOST=0.0.0.0 PORT=8765
 
 WORKDIR /app
-COPY requirements-llm.txt ./
-RUN if [ "$WITH_LLM" = "1" ]; then pip install --no-cache-dir -r requirements-llm.txt; fi
+COPY requirements-llm.txt requirements-report.txt ./
+RUN pip install --no-cache-dir -r requirements-report.txt && if [ "$WITH_LLM" = "1" ]; then pip install --no-cache-dir -r requirements-llm.txt; fi
 
-COPY audit.py envfile.py server.py auth.py jobs.py scoring.py routing.py skill.py control.py github.py store.py schema.sql STANDARDS.md ./
+COPY audit.py envfile.py feedback.py report.py repo_audit.py server.py auth.py jobs.py scoring.py routing.py skill.py control.py github.py store.py schema.sql STANDARDS.md ./
 COPY skills/ ./skills/
 COPY dashboard/ ./dashboard/
 

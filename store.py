@@ -1,5 +1,5 @@
 """Database layer: idempotent writes (collector / evaluator) and read queries (dashboard)."""
-import sqlite3, json, datetime
+import sqlite3, json, datetime, re
 from pathlib import Path
 
 RUBRIC_VERSION = "v1"
@@ -51,7 +51,7 @@ def connect(path, readonly=False, migrate=True):
 USER_REF_COLUMNS = [("pull_requests", "author_uid"), ("commits", "author_uid"), ("reviews", "reviewer_uid"),
                     ("comments", "author_uid"), ("review_threads", "resolved_by_uid"),
                     ("reviewer_evaluations", "reviewer_uid"), ("user_aliases", "uid"),
-                    ("commit_coauthors", "uid"), ("pr_contributions", "uid")]
+                    ("commit_coauthors", "uid"), ("pr_contributions", "uid"), ("meeting_notes", "uid")]
 
 
 def merge_users(db, from_uid, into_uid):
@@ -62,7 +62,8 @@ def merge_users(db, from_uid, into_uid):
         db.execute(f"UPDATE OR IGNORE {table} SET {col}=? WHERE {col}=?", (into_uid, from_uid))
     db.execute("DELETE FROM reviewer_evaluations WHERE reviewer_uid=?", (from_uid,))
     db.execute("DELETE FROM commit_coauthors WHERE uid=?", (from_uid,))
-    db.execute("DELETE FROM pr_contributions WHERE uid=?", (from_uid,))   # both had a row on the same PR: keep into's
+    db.execute("DELETE FROM pr_contributions WHERE uid=?", (from_uid,))
+    db.execute("DELETE FROM feedback_notes WHERE uid=?", (from_uid,))      # generated text: regenerate for the merged person   # both had a row on the same PR: keep into's
     db.execute("DELETE FROM users WHERE uid=?", (from_uid,))
 
 
@@ -162,6 +163,24 @@ def upsert_commit(db, repo_id, c):
                "direct_push=CASE WHEN excluded.direct_push=1 THEN 1 WHEN excluded.pr_id IS NOT NULL THEN 0 ELSE commits.direct_push END",
                (repo_id, c["sha"], c["author_uid"], c["authored_at"], c.get("message"), c.get("additions"),
                 c.get("deletions"), c.get("pr_id"), int(c.get("direct_push", 0))))
+
+
+def reclassify_direct(db, repo_id=None):
+    """A 'direct push' is a commit on the default branch that no feature PR contains. A commit that was rebased or cherry-picked
+    keeps its author and author date, so if the same author's commit with the same author date sits inside a normal PR,
+    the work was reviewed there and the copy on the default branch is not a direct push."""
+    cur = db.execute("""UPDATE commits SET direct_push=0 WHERE direct_push=1 AND (? IS NULL OR repo_id=?) AND EXISTS (
+        SELECT 1 FROM commits c2 JOIN pull_requests p2 ON p2.id=c2.pr_id WHERE c2.repo_id=commits.repo_id AND c2.sha!=commits.sha
+        AND COALESCE(p2.kind,'change')='change' AND c2.author_uid=commits.author_uid AND c2.authored_at=commits.authored_at)""", (repo_id, repo_id))
+    n = cur.rowcount
+    # a commit titled "... (#123)" is GitHub's own squash/merge title: it came in through that PR even when the API did not link it
+    # a repository's first commit is not a bypass of review either
+    rx = re.compile(r"(\(#\d+\)\s*$)|^\s*initial commit\b", re.I)
+    for r in db.execute("SELECT repo_id, sha, message FROM commits WHERE direct_push=1 AND (? IS NULL OR repo_id=?)", (repo_id, repo_id)).fetchall():
+        if rx.search((r["message"] or "").split(chr(10))[0].strip()):
+            db.execute("UPDATE commits SET direct_push=0 WHERE repo_id=? AND sha=?", (r["repo_id"], r["sha"]))
+            n += 1
+    return n
 
 
 def set_coauthors(db, repo_id, sha, uids, main_uid):
@@ -471,7 +490,7 @@ def team(db, since, until, repo=None):
             by_uid[r["uid"]]["reworked"] = r["n"]
     for r in db.execute(f"""SELECT p.author_uid uid, count(*) n FROM thread_evaluations te
           JOIN pull_requests p ON p.id=te.pr_id AND p.head_sha=te.head_sha JOIN repos r ON r.id=p.repo_id
-          WHERE te.rubric_version='{RUBRIC_VERSION}' AND te.validity='valid' AND te.resolution IN ('dismissed','open') {w2}
+          WHERE te.rubric_version='{RUBRIC_VERSION}' AND te.validity='valid' AND (te.resolution='dismissed' OR (te.resolution='open' AND p.state!='open')) {w2}
           GROUP BY p.author_uid""", a2):
         if r["uid"] in by_uid:
             by_uid[r["uid"]]["ignored_comments"] = r["n"]
@@ -498,7 +517,7 @@ def team(db, since, until, repo=None):
     return sorted(by_uid.values(), key=lambda u: (-(u["prs"] or 0), (u["login"] or u["name"] or "").lower()))
 
 
-def user_detail(db, uid, since, until, repo=None):
+def user_detail(db, uid, since, until, repo=None, team_rows=None):
     u = db.execute("SELECT uid, login, name FROM users WHERE uid=?", (uid,)).fetchone()
     if not u:
         return None
@@ -519,7 +538,7 @@ def user_detail(db, uid, since, until, repo=None):
               (SELECT 1 FROM commit_coauthors ca WHERE ca.repo_id=c.repo_id AND ca.sha=c.sha AND ca.uid=:uid))) my_commits,
           (SELECT count(*) FROM review_threads t WHERE t.pr_id=p.id) threads,
           (SELECT count(*) FROM thread_evaluations te WHERE te.pr_id=p.id AND te.head_sha=p.head_sha
-              AND te.validity='valid' AND te.resolution IN ('dismissed','open')) ignored,
+              AND te.validity='valid' AND (te.resolution='dismissed' OR (te.resolution='open' AND p.state!='open'))) ignored,
           (SELECT count(*) FROM rework_links rl WHERE rl.original_pr=p.id AND rl.confirmed=1) reworked,
           (SELECT group_concat(DISTINCT COALESCE(ru.login, ru.name)) FROM reviews rv JOIN users ru ON ru.uid=rv.reviewer_uid
               WHERE rv.pr_id=p.id AND rv.reviewer_uid != p.author_uid) reviewers
@@ -531,13 +550,19 @@ def user_detail(db, uid, since, until, repo=None):
           {w.replace('?', ':s', 1).replace('?', ':u', 1).replace('?', ':repo', 1)}
         ORDER BY COALESCE(p.activity_at, p.created_at) DESC""", {"uid": uid, "s": since, "u": until, "repo": repo}))
     me = {x.lower() for x in (u["login"], u["name"], *aliases) if x}
+    ids_ = [p["id"] for p in prs]
+    committers = {}
+    if ids_:
+        committers = {r[0]: r[1] for r in db.execute(f"SELECT pr_id, count(DISTINCT author_uid) FROM commits WHERE pr_id IN ({','.join('?' * len(ids_))}) "
+                                                     "AND message NOT LIKE 'Merge %' GROUP BY pr_id", ids_)}
     my_issues = []
     for p in prs:
         issues = json.loads(p.pop("code_issues") or "[]")
-        for i in issues:     # an issue belongs to the committer named on it; unnamed issues belong to the PR owner
+        p["shared"] = committers.get(p["id"], 1) > 1
+        for i in issues:     # an issue belongs to the committer named on it; an unnamed one belongs to the PR owner only when nobody else committed
             who = str(i.get("author") or "").lower()
-            if (who in me) if who else p["role"] == "owner":
-                my_issues.append({**i, "pr_id": p["id"], "repo": p["repo"], "number": p["number"], "title": p["title"]})
+            if (who in me) if who else (p["role"] == "owner" and not p["shared"]):
+                my_issues.append({**i, "pr_id": p["id"], "repo": p["repo"], "number": p["number"], "title": p["title"], "state": p["state"]})
     projects, months = {}, {}
     for p in prs:
         if p["kind"] == "promotion":
@@ -571,9 +596,90 @@ def user_detail(db, uid, since, until, repo=None):
     direct = rows(db.execute(f"""SELECT r.full_name repo, c.sha, c.authored_at, c.message FROM commits c JOIN repos r ON r.id=c.repo_id
         WHERE c.author_uid=? AND c.direct_push=1 {_window(since, until, repo, 'c.authored_at')[0]} ORDER BY c.authored_at DESC""",
                        [uid, *a2]))
-    summary = next((t for t in team(db, since, until, repo) if t["uid"] == uid), {})
+    summary = next((t for t in (team_rows if team_rows is not None else team(db, since, until, repo)) if t["uid"] == uid), {})
     return {"user": dict(u), "aliases": aliases, "summary": summary, "projects": sorted(projects.values(), key=lambda d: -d["prs"]),
             "trend": trend, "prs": prs, "reviews": reviews, "direct_pushes": direct, "my_issues": my_issues}
+
+
+def branches_overview(db, since, until):
+    """One row per tracked deployment branch: who committed to it, how much of it was reviewed through a PR, and what went straight in."""
+    out = []
+    for t in db.execute("SELECT tb.full_name, tb.branch, tb.label, r.id repo_id FROM tracked_branches tb LEFT JOIN repos r ON r.full_name=tb.full_name WHERE tb.enabled=1 ORDER BY tb.full_name, tb.label"):
+        if t["repo_id"] is None:
+            out.append({"repo": t["full_name"], "branch": t["branch"], "label": t["label"], "commits": 0, "merges": 0, "direct": 0, "via_pr": 0, "people": [], "last": None, "prs_merged": 0, "unapproved": 0})
+            continue
+        a = (t["repo_id"], t["branch"], since, until)
+        W = "repo_id=? AND branch=? AND substr(authored_at,1,10) BETWEEN ? AND ?"
+        c = db.execute(f"SELECT count(*) FILTER (WHERE NOT is_merge) commits, count(*) FILTER (WHERE is_merge) merges, count(*) FILTER (WHERE NOT is_merge AND via_pr IS NULL) direct, "
+                       f"count(*) FILTER (WHERE NOT is_merge AND via_pr IS NOT NULL) via_pr, max(substr(authored_at,1,10)) last FROM branch_commits WHERE {W}", a).fetchone()
+        people = [dict(r) for r in db.execute(
+            f"SELECT b.author_uid uid, COALESCE(u.login, u.name, 'unknown') name, count(*) commits, count(*) FILTER (WHERE b.via_pr IS NULL) direct, max(substr(b.authored_at,1,10)) last "
+            f"FROM branch_commits b LEFT JOIN users u ON u.uid=b.author_uid WHERE b.is_merge=0 AND {W.replace('repo_id', 'b.repo_id').replace('branch=', 'b.branch=').replace('authored_at', 'b.authored_at')} "
+            f"GROUP BY b.author_uid ORDER BY commits DESC", a)]
+        pm = db.execute("SELECT count(*), count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM reviews rv WHERE rv.pr_id=p.id AND rv.state='APPROVED' AND rv.reviewer_uid IS NOT p.author_uid AND rv.submitted_at<=p.merged_at)) "
+                        "FROM pull_requests p WHERE p.repo_id=? AND p.base_branch=? AND p.state='merged' AND substr(p.merged_at,1,10) BETWEEN ? AND ?", a).fetchone()
+        out.append({"repo": t["full_name"], "branch": t["branch"], "label": t["label"], "commits": c["commits"], "merges": c["merges"], "direct": c["direct"], "via_pr": c["via_pr"],
+                    "people": people, "last": c["last"], "prs_merged": pm[0], "unapproved": pm[1]})
+    return out
+
+
+def daily_totals(db, since, until, repo=None):
+    """Counts for a window of days (UTC dates): what a project manager looks at first."""
+    rf, ra = ("AND r.full_name=?", [repo]) if repo else ("", [])
+    D = "substr({}, 1, 10) BETWEEN ? AND ?"
+    c = db.execute(f"SELECT count(*) FROM commits c JOIN repos r ON r.id=c.repo_id LEFT JOIN users u ON u.uid=c.author_uid WHERE {D.format('c.authored_at')} AND COALESCE(u.is_bot,0)=0 AND c.message NOT LIKE 'Merge %' {rf}", [since, until] + ra).fetchone()[0]
+    o = db.execute(f"SELECT count(*) FROM pull_requests p JOIN repos r ON r.id=p.repo_id WHERE p.kind='change' AND {D.format('p.created_at')} {rf}", [since, until] + ra).fetchone()[0]
+    m = db.execute(f"SELECT count(*), COALESCE(sum(p.changed_files),0), COALESCE(sum(p.additions),0), COALESCE(sum(p.deletions),0) FROM pull_requests p JOIN repos r ON r.id=p.repo_id WHERE p.kind='change' AND p.state='merged' AND {D.format('p.merged_at')} {rf}", [since, until] + ra).fetchone()
+    cr = db.execute(f"SELECT count(*) FROM reviews v JOIN pull_requests p ON p.id=v.pr_id JOIN repos r ON r.id=p.repo_id WHERE v.state='CHANGES_REQUESTED' AND {D.format('v.submitted_at')} {rf}", [since, until] + ra).fetchone()[0]
+    rc = db.execute(f"SELECT count(*) FROM comments k JOIN pull_requests p ON p.id=k.pr_id JOIN repos r ON r.id=p.repo_id WHERE k.kind='review' AND {D.format('k.created_at')} {rf}", [since, until] + ra).fetchone()[0]
+    return {"commits": c, "prs_opened": o, "prs_merged": m[0], "files": m[1], "additions": m[2], "deletions": m[3], "changes_requested": cr, "review_comments": rc}
+
+
+def daily(db, since, until, repo=None):
+    """Everything the daily dashboard draws, as plain rows; the page groups them by day, person and project.
+    Dates are UTC. Commits exclude merge commits and bots. 'files' and lines are those of the PRs merged that day."""
+    rf, ra = ("AND r.full_name=?", [repo]) if repo else ("", [])
+    D = "substr({}, 1, 10) BETWEEN ? AND ?"
+    commits = rows(db.execute(
+        f"SELECT substr(c.authored_at,1,10) d, substr(c.authored_at,12,5) t, substr(c.sha,1,8) sha, r.full_name repo, c.author_uid uid, COALESCE(u.login,u.name,'unknown') who, "
+        f"substr(c.message,1,instr(c.message||char(10),char(10))-1) msg, c.additions a, c.deletions x, c.direct_push direct, p.number pr FROM commits c JOIN repos r ON r.id=c.repo_id "
+        f"LEFT JOIN users u ON u.uid=c.author_uid LEFT JOIN pull_requests p ON p.id=c.pr_id WHERE {D.format('c.authored_at')} AND COALESCE(u.is_bot,0)=0 AND c.message NOT LIKE 'Merge %' {rf} "
+        f"ORDER BY c.authored_at DESC LIMIT 8000", [since, until] + ra))
+    prs = rows(db.execute(
+        f"SELECT p.id, r.full_name repo, p.number, p.title, p.author_uid uid, COALESCE(u.login,u.name,'unknown') who, p.state, substr(p.created_at,1,10) opened, substr(p.merged_at,1,10) merged, "
+        f"substr(p.closed_at,1,10) closed, p.changed_files files, p.additions a, p.deletions x, p.ci_status ci, COALESCE(mu.login,mu.name) merged_by, "
+        f"(SELECT count(*) FROM reviews v WHERE v.pr_id=p.id AND v.state='CHANGES_REQUESTED') cr, "
+        f"(SELECT count(*) FROM reviews v WHERE v.pr_id=p.id AND v.state='APPROVED' AND v.reviewer_uid IS NOT p.author_uid AND (p.merged_at IS NULL OR v.submitted_at<=p.merged_at)) approvals "
+        f"FROM pull_requests p JOIN repos r ON r.id=p.repo_id LEFT JOIN users u ON u.uid=p.author_uid LEFT JOIN users mu ON mu.uid=p.merged_by_uid "
+        f"WHERE p.kind='change' AND ({D.format('p.created_at')} OR {D.format('p.merged_at')} OR {D.format('p.closed_at')}) {rf} ORDER BY COALESCE(p.merged_at, p.created_at) DESC LIMIT 4000",
+        [since, until] * 3 + ra))
+    changes = rows(db.execute(
+        f"SELECT substr(v.submitted_at,1,10) d, r.full_name repo, p.number, p.id pr_id, p.title, COALESCE(au.login,au.name,'unknown') author, COALESCE(ru.login,ru.name,'unknown') reviewer, "
+        f"substr(COALESCE(v.body,''),1,300) body FROM reviews v JOIN pull_requests p ON p.id=v.pr_id JOIN repos r ON r.id=p.repo_id "
+        f"LEFT JOIN users au ON au.uid=p.author_uid LEFT JOIN users ru ON ru.uid=v.reviewer_uid WHERE v.state='CHANGES_REQUESTED' AND {D.format('v.submitted_at')} {rf} "
+        f"ORDER BY v.submitted_at DESC LIMIT 2000", [since, until] + ra))
+    reviews = rows(db.execute(
+        f"SELECT substr(v.submitted_at,1,10) d, v.state, count(*) n FROM reviews v JOIN pull_requests p ON p.id=v.pr_id JOIN repos r ON r.id=p.repo_id "
+        f"WHERE {D.format('v.submitted_at')} {rf} GROUP BY 1, 2", [since, until] + ra))
+    rcomments = rows(db.execute(
+        f"SELECT substr(k.created_at,1,10) d, count(*) n FROM comments k JOIN pull_requests p ON p.id=k.pr_id JOIN repos r ON r.id=p.repo_id WHERE k.kind='review' AND {D.format('k.created_at')} {rf} GROUP BY 1",
+        [since, until] + ra))
+    a, b = datetime.date.fromisoformat(since[:10]) if since > "1900" else None, datetime.date.fromisoformat(until[:10]) if until < "9000" else None
+    prev = None
+    if a and b and b >= a:
+        n = (b - a).days + 1
+        pu = a - datetime.timedelta(days=1)
+        prev = {"since": (pu - datetime.timedelta(days=n - 1)).isoformat(), "until": pu.isoformat()}
+        prev.update(daily_totals(db, prev["since"], prev["until"], repo))
+    return {"since": since, "until": until, "commits": commits, "prs": prs, "changes": changes, "reviews": reviews, "rcomments": rcomments, "totals": daily_totals(db, since, until, repo), "prev": prev,
+            "truncated": len(commits) >= 8000 or len(prs) >= 4000}
+
+
+def branch_commits_list(db, full_name, branch, since, until):
+    return rows(db.execute(
+        "SELECT b.sha, b.authored_at, b.message, b.is_merge, b.via_pr, COALESCE(u.login, u.name, 'unknown') author, b.author_uid uid FROM branch_commits b "
+        "JOIN repos r ON r.id=b.repo_id LEFT JOIN users u ON u.uid=b.author_uid WHERE r.full_name=? AND b.branch=? AND substr(b.authored_at,1,10) BETWEEN ? AND ? "
+        "ORDER BY b.authored_at DESC LIMIT 500", (full_name, branch, since, until)))
 
 
 def pr_detail(db, pr_id):
@@ -695,7 +801,7 @@ def _kpis(prs):
             "reworked": sum(1 for p in prs if p["reworked"]), "people": len({p["author_uid"] for p in prs})}
 
 
-def overview(db, since, until, repo=None):
+def overview(db, since, until, repo=None, team_rows=None):
     """Everything the dashboard home needs in one call: KPIs (with the previous period for comparison), score
     distribution, monthly trend, projects, issue severity, review-comment outcomes, PR size vs score, who is doing
     well / needs coaching, reviewer quality and the PRs that need attention."""
@@ -746,7 +852,7 @@ def overview(db, since, until, repo=None):
           JOIN repos r ON r.id=p.repo_id JOIN users u ON u.uid=re.reviewer_uid
           WHERE re.rubric_version='{RUBRIC_VERSION}' AND u.is_bot=0 {w2} GROUP BY re.reviewer_uid HAVING count(*) >= 2
           ORDER BY avg DESC, n DESC LIMIT 8""", a2))
-    people = team(db, since, until, repo)
+    people = team_rows if team_rows is not None else team(db, since, until, repo)
     scored = [t for t in people if t.get("overall") is not None and (t.get("evaluated") or 0) >= 2]
     slim = lambda t: {"uid": t["uid"], "name": t.get("login") or t.get("name") or t["uid"], "overall": t["overall"], "prs": t.get("prs") or 0,
                       "evaluated": t.get("evaluated") or 0, **{d: t.get(d) for d in DIMS}}

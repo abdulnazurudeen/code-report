@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Code Review Audit</title>
+<script>try { var t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
 <style>
 :root{
   --bg:#f6f7f9; --panel:#ffffff; --panel-2:#f1f3f6; --border:#e2e5ea; --text:#1b1f24; --muted:#5d6672;
@@ -12,10 +13,14 @@
   --shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);
 }
 @media (prefers-color-scheme: dark){
-  :root{--bg:#0f1216; --panel:#171b21; --panel-2:#1e232b; --border:#2a313b; --text:#e6e9ee; --muted:#98a2b0;
+  :root:not([data-theme="light"]){--bg:#0f1216; --panel:#171b21; --panel-2:#1e232b; --border:#2a313b; --text:#e6e9ee; --muted:#98a2b0;
     --accent:#7aa2ff; --accent-soft:#1f2a44; --good:#4cc283; --good-soft:#163024; --ok:#e3b04b; --ok-soft:#33290f;
-    --bad:#f07570; --bad-soft:#3a1c1b; --shadow:none;}
+    --bad:#f07570; --bad-soft:#3a1c1b; --shadow:none; --major:#f0a060; color-scheme:dark}
 }
+:root[data-theme="dark"]{--bg:#0f1216; --panel:#171b21; --panel-2:#1e232b; --border:#2a313b; --text:#e6e9ee; --muted:#98a2b0;
+    --accent:#7aa2ff; --accent-soft:#1f2a44; --good:#4cc283; --good-soft:#163024; --ok:#e3b04b; --ok-soft:#33290f;
+    --bad:#f07570; --bad-soft:#3a1c1b; --shadow:none; --major:#f0a060; color-scheme:dark}
+:root[data-theme="light"]{color-scheme:light}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
@@ -25,8 +30,8 @@ header .meta{margin-left:auto;color:var(--muted);font-size:12px}
 select,input{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:6px 9px}
 button{font:inherit;cursor:pointer;border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:8px;padding:6px 11px}
 button:hover{background:var(--panel-2)}
-.layout{display:grid;grid-template-columns:280px 1fr;min-height:calc(100vh - 57px)}
-aside{border-right:1px solid var(--border);background:var(--panel);padding:12px;overflow:auto;max-height:calc(100vh - 57px);position:sticky;top:57px}
+.layout{display:grid;grid-template-columns:280px 1fr;min-height:calc(100vh - var(--hh,57px))}
+aside{border-right:1px solid var(--border);background:var(--panel);padding:12px;overflow:auto;max-height:calc(100vh - var(--hh,57px));position:sticky;top:var(--hh,57px)}
 aside input{width:100%;margin-bottom:10px}
 .u{display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px;cursor:pointer}
 .u:hover{background:var(--panel-2)} .u.sel{background:var(--accent-soft)}
@@ -78,7 +83,6 @@ pre.std{white-space:pre-wrap;font-size:12.5px}
 svg text{fill:var(--muted);font-size:11px}
 [hidden]{display:none !important}
 :root{--major:#e07b39}
-@media (prefers-color-scheme: dark){:root{--major:#f0a060}}
 .page-h{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px}
 .page-h h2{margin:0;font-size:20px} .page-h .sub{color:var(--muted);font-size:13px;margin-top:2px}
 .hero{display:grid;grid-template-columns:230px 1fr;gap:16px;margin-bottom:16px}
@@ -112,9 +116,31 @@ svg text{fill:var(--muted);font-size:11px}
 .area .t{position:relative;height:12px;background:var(--panel-2);border-radius:7px} .area .t i{display:block;height:100%;border-radius:7px} .area .t u{position:absolute;top:-4px;width:2px;height:20px;background:var(--text);opacity:.7;border-radius:2px}
 .uhero{display:grid;grid-template-columns:auto 1fr auto;gap:18px;align-items:center}
 .pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12.5px;font-weight:600;background:var(--accent-soft);color:var(--accent)}
+.fb-head{font-size:15px;line-height:1.6;margin:12px 0 4px}
+.fb-cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:8px} .fb-cols>div{min-width:0}
+.fb-h{margin:10px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)} .fb-h.good{color:var(--good)} .fb-h.warn{color:var(--ok)}
+.fb-item{padding:10px 12px;border-radius:10px;margin:8px 0;border-left:3px solid var(--border);background:var(--panel-2);line-height:1.5} .fb-item b{display:block;margin-bottom:2px}
+.fb-item.good{background:var(--good-soft);border-left-color:var(--good)} .fb-item.warn{background:var(--ok-soft);border-left-color:var(--ok)}
+.fb-try{margin-top:6px;font-size:13px} .fb-try span{background:var(--accent-soft);color:var(--accent);font-weight:650;padding:0 7px;border-radius:6px;margin-right:4px;font-size:12px} .fb-try i{color:var(--muted)}
+.fb-ev{margin-top:6px;font-size:12.5px} .chip{display:inline-block;padding:1px 9px;border-radius:999px;background:var(--panel);border:1px solid var(--border);font-size:12px;margin:2px 4px 0 0;color:var(--accent)}
+.fb-theme{display:flex;gap:10px;align-items:baseline;margin:6px 0;font-size:13px} .fb-theme b{min-width:230px}
+.fb-ex{padding:8px 0;border-top:1px solid var(--border);font-size:13px} .fb-ex:first-of-type{border-top:none}
+#printarea{display:none}
+.strict .st-verdict{padding:14px 16px;border-radius:12px;font-size:16px;line-height:1.55;border-left:5px solid var(--ok);background:var(--ok-soft)}
+.strict .st-verdict.ok{border-color:var(--good);background:var(--good-soft)} .strict .st-verdict.bad{border-color:var(--bad);background:var(--bad-soft)}
+.st-lvl{display:inline-block;font-weight:800;text-transform:uppercase;letter-spacing:.06em;margin-right:10px;font-size:13px}
+.st-sec h4{margin:18px 0 6px;font-size:12.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)} .st-sec.mistakes h4{color:var(--bad)} .st-sec.required h4{color:var(--accent)}
+.st-sec ol,.st-sec ul{margin:4px 0;padding-left:22px} .st-sec li{margin:7px 0;line-height:1.5}
+.fb-large .st-verdict{font-size:18px} .fb-large .st-sec li{font-size:15px}
+.aitext h4{margin:16px 0 4px;font-size:12.5px;letter-spacing:.09em;color:var(--muted)} .aitext div{margin:3px 0;line-height:1.55}
+.fbnotes{margin-top:16px} .nt{padding:8px 0;border-top:1px solid var(--border)} .nt a{margin-left:8px;font-size:12px}
+.meet{display:grid;grid-template-columns:310px 1fr;gap:16px;align-items:start} .meet-list{display:flex;flex-direction:column;gap:8px;position:sticky;top:calc(var(--hh,57px) + 12px);max-height:calc(100vh - var(--hh,57px) - 30px);overflow:auto}
+.mi{padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--panel);cursor:pointer} .mi:hover{background:var(--panel-2)} .mi.sel{border-color:var(--accent);background:var(--accent-soft)}
+.mchips{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+@media (max-width:1000px){.meet{grid-template-columns:1fr}.meet-list{position:static;max-height:none}}
 .howto{font-size:13px;color:var(--muted)} .howto b{color:var(--text)}
 body.kiosk .hero{grid-template-columns:260px 1fr} body.kiosk .kpi .v{font-size:30px} body.kiosk .card{padding:20px} body.kiosk .page-h h2{font-size:26px}
-@media (max-width:1100px){.row2,.rowe{grid-template-columns:1fr}.row3{grid-template-columns:1fr 1fr}.hero{grid-template-columns:1fr}}
+@media (max-width:1100px){.fb-cols{grid-template-columns:1fr}.row2,.rowe{grid-template-columns:1fr}.row3{grid-template-columns:1fr 1fr}.hero{grid-template-columns:1fr}}
 @media (max-width:700px){.row3{grid-template-columns:1fr}.uhero{grid-template-columns:1fr;text-align:center}.areas .area{grid-template-columns:100px 1fr 34px}.areas .area .delta{display:none}}
 .ctl{display:contents}
 body.admin-view .layout,body.self .layout,body.kiosk .layout{grid-template-columns:1fr}
@@ -140,10 +166,86 @@ textarea.ed{width:100%;min-height:440px;font:12.5px/1.45 ui-monospace,SFMono-Reg
 progress{accent-color:var(--accent)}
 @media (max-width:900px){.split{flex-direction:column}.files{flex-direction:row;flex-wrap:wrap}}
 @media (max-width:900px){.layout{grid-template-columns:1fr} aside{position:static;max-height:none;border-right:none;border-bottom:1px solid var(--border)} .grid2{grid-template-columns:1fr} header .meta{margin-left:0}}
+@media print{
+  body.pf>*:not(#printarea){display:none!important}
+  body.pf{background:#fff!important;color:#000!important;font-size:12px}
+  #printarea{display:block!important} #printarea h2{font-size:18px;margin:0 0 8px} #printarea h4{margin:14px 0 4px;font-size:12px;letter-spacing:.08em}
+  #printarea .pa-sec{page-break-after:always} #printarea .pa-sec:last-child{page-break-after:auto} #printarea div{margin:3px 0;line-height:1.45}
+}
+/* ---- layout upgrade: collapsible people list, active navigation, roomier pages */
+header{gap:10px 12px;padding:10px 20px;backdrop-filter:blur(6px)}
+header h1{display:flex;align-items:center;gap:8px}
+header h1::before{content:"";width:10px;height:10px;border-radius:3px;background:linear-gradient(135deg,var(--accent),var(--good))}
+#sideBtn{padding:6px 10px;font-weight:600}
+header button.on,header .navb.on{background:var(--accent-soft);color:var(--accent);border-color:transparent;font-weight:650}
+header .ctl{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+header .ctl .sep,header nav .sep{width:1px;height:20px;background:var(--border);margin:0 4px}
+header nav{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.layout{transition:grid-template-columns .18s ease}
+body.noside .layout{grid-template-columns:1fr} body.noside aside{display:none}
+body.wide-route aside{display:none} body.wide-route .layout{grid-template-columns:1fr}
+main{padding:22px 28px;max-width:1900px;width:100%;margin:0 auto}
+.card{border-radius:14px;transition:box-shadow .15s} .card:hover{box-shadow:0 2px 6px rgba(16,24,40,.08),0 6px 18px rgba(16,24,40,.06)}
+.ptabs{position:sticky;top:var(--hh,57px);z-index:4;background:var(--bg);padding:8px 0;margin:0 0 14px;border-bottom:1px solid var(--border);display:flex;gap:4px;flex-wrap:wrap}
+.ptabs button{border:0;background:transparent;border-radius:8px;padding:7px 12px;color:var(--muted);font-weight:550}
+.ptabs button:hover{background:var(--panel-2);color:var(--text)} .ptabs button.on{background:var(--accent-soft);color:var(--accent);font-weight:650}
+.crumb{display:flex;gap:6px;align-items:center;margin:0 0 12px;color:var(--muted);font-size:13px} .crumb a{color:var(--muted)} .crumb b{color:var(--text);font-weight:600}
+ body.admin-view #sideBtn{display:none} body.admin-view header .navb.on{background:var(--panel);color:var(--text);font-weight:400;border-color:var(--border)}
+.uhero{background:linear-gradient(135deg,var(--panel),var(--accent-soft))}
+@media (min-width:1500px){.kpis{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}}
+/* ---- visual refresh: softer surfaces, rounder shapes, calmer header, theme switch */
+:root{--radius:14px;--shadow:0 1px 2px rgba(16,24,40,.04),0 4px 14px rgba(16,24,40,.05);--ring:0 0 0 3px color-mix(in srgb,var(--accent) 25%,transparent)}
+:root[data-theme="dark"],:root:not([data-theme="light"]){--ring:0 0 0 3px color-mix(in srgb,var(--accent) 30%,transparent)}
+body{font:14px/1.5 Inter,"Segoe UI Variable","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;-webkit-font-smoothing:antialiased;letter-spacing:-.003em}
+header{padding:9px 20px;background:color-mix(in srgb,var(--panel) 88%,transparent);box-shadow:0 1px 0 var(--border)}
+header h1{font-size:15px;letter-spacing:-.01em}
+header h1::before{width:22px;height:22px;border-radius:7px;background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 45%,var(--good)))}
+select,input,button,textarea{transition:border-color .12s,background .12s,box-shadow .12s,color .12s}
+select,input{border-radius:10px;padding:7px 10px}
+button{border-radius:10px;padding:7px 12px;font-weight:550}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,.u:focus-visible{outline:none;box-shadow:var(--ring);border-color:var(--accent)}
+button.primary{box-shadow:0 1px 2px rgba(16,24,40,.15)}
+.icon-btn{width:36px;height:36px;padding:0;display:grid;place-items:center;font-size:16px;line-height:1;border-radius:10px}
+#themeBtn{margin-left:2px}
+.card{border-radius:var(--radius);box-shadow:var(--shadow);padding:18px}
+.card:hover{box-shadow:var(--shadow)}
+.card h3{font-size:14.5px;letter-spacing:-.005em}
+.kpi{border-radius:var(--radius);padding:14px 16px;box-shadow:var(--shadow);transition:transform .12s}
+.kpi:hover{transform:translateY(-1px)}
+.kpi .v{font-size:24px;letter-spacing:-.02em} .kpi .l{font-weight:500}
+th{text-transform:none;letter-spacing:.01em;background:transparent}
+tbody tr:last-child td{border-bottom:none}
+.badge{padding:2px 9px}
+.page-h h2{font-size:22px;letter-spacing:-.015em}
+aside{padding:14px 12px;background:var(--panel);border-right:1px solid var(--border)}
+aside{align-self:start}
+.aside-h{display:flex;align-items:center;justify-content:space-between;margin:0 2px 10px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:650}
+.aside-h button{border:0;background:transparent;padding:4px 8px;color:var(--muted);font-size:12px;text-transform:none;letter-spacing:0}
+.aside-h button:hover{background:var(--panel-2);color:var(--text)}
+.u{border-radius:11px;transition:background .12s} .u.sel{box-shadow:inset 3px 0 0 var(--accent)}
+.ptabs{backdrop-filter:blur(6px)}
+.uhero{border-radius:18px}
+.tabs button{border-radius:8px 8px 0 0}
+.mi{border-radius:14px;transition:border-color .12s,background .12s}
+#showSide{position:fixed;left:0;top:50%;transform:translateY(-50%);z-index:6;border-radius:0 10px 10px 0;border-left:none;padding:12px 6px;display:none;box-shadow:var(--shadow)}
+body.noside:not(.wide-route):not(.self):not(.kiosk):not(.admin-view) #showSide{display:block}
+.prof-tabs{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 14px;padding:4px;background:var(--panel-2);border-radius:12px;width:max-content;max-width:100%}
+.prof-tabs button{border:0;background:transparent;border-radius:9px;padding:6px 12px;color:var(--muted)}
+.prof-tabs button.on{background:var(--panel);color:var(--text);box-shadow:var(--shadow);font-weight:650}
+.prof-pane .kpis{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+.meet.nolist{grid-template-columns:1fr} .meet.nolist .meet-list{display:none}
+.meet-list input{position:sticky;top:0;z-index:1}
+.dctl button.on{background:var(--accent-soft);color:var(--accent);border-color:transparent;font-weight:650}
+tr.dsel td{background:var(--accent-soft)}
+.mhead{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.mini-list .issue{align-items:center}
+::selection{background:var(--accent-soft)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <header>
+  <button id="sideBtn" class="icon-btn" style="width:auto;padding:0 12px" title="Show or hide the list of people" aria-label="Toggle people list">☰ People</button>
   <h1>Code Review Audit</h1>
   <span class="ctl">
   <select id="period" aria-label="Period">
@@ -152,25 +254,37 @@ progress{accent-color:var(--accent)}
     <option value="all">All time</option><option value="custom">Custom…</option>
   </select>
   <span id="custom" style="display:none"><input type="date" id="since"> – <input type="date" id="until"></span>
-  <select id="repo" aria-label="Project"><option value="">All projects</option></select>
-  <button id="teamBtn">Overview</button>
+  <input id="repo" list="repoList" placeholder="All projects (type to search)" aria-label="Project" autocomplete="off" style="min-width:210px"><datalist id="repoList"></datalist>
+  <input id="gq" list="peopleList" placeholder="Find a person…" aria-label="Find a person" autocomplete="off" style="width:160px"><datalist id="peopleList"></datalist>
+  <button id="teamBtn" class="navb">Overview</button>
+  <button id="dyBtn" class="navb">Daily</button>
+  <button id="brBtn" class="navb">Branches</button>
+  <button id="raBtn" class="navb">Repo audit</button>
   <button id="stdBtn">Standards</button>
   </span>
   <nav id="nav" hidden>
     <button id="dashBtn">Dashboard</button><button data-admin="run">Run</button><button data-admin="jobs">Jobs</button><button data-admin="repos">Repos</button>
-    <button data-admin="skill">Skill &amp; models</button><button data-admin="access">Access</button>
+    <button id="meetBtn" class="navb">1:1 mode</button><button data-admin="skill">Skill &amp; models</button><button data-admin="access">Access</button>
   </nav>
   <span class="meta" id="meta"></span>
   <span class="small muted" id="who"></span><button id="out" hidden>Sign out</button>
+  <button id="themeBtn" class="icon-btn" aria-label="Switch between light and dark mode" title="Switch light / dark mode">🌙</button>
 </header>
+<button id="showSide" aria-label="Show the people list" title="Show the people list">›</button>
 <div class="layout">
-  <aside><input id="q" placeholder="Search people…" aria-label="Search people"><div id="users"></div></aside>
+  <aside><div class="aside-h"><span>People</span><button id="hideSide" title="Hide this list to give the page more room" aria-label="Hide the people list">‹ Hide</button></div><input id="q" placeholder="Search people…" aria-label="Search people"><div id="users"></div></aside>
   <main id="main"></main>
 </div>
 <div id="scrim"></div><div id="drawer"></div>
 
 <script src="/charts.js"></script>
+<script src="/repoaudit.js"></script>
+<script src="/branches.js"></script>
+<script src="/profile.js"></script>
+<script src="/daily.js"></script>
 <script>
+const syncHH = () => document.documentElement.style.setProperty("--hh", document.querySelector("header").offsetHeight + "px");
+new ResizeObserver(syncHH).observe(document.querySelector("header")); syncHH();
 const $ = s => document.querySelector(s);
 const esc = s => (s ?? "").toString().replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = v => v == null ? "–" : (+v).toFixed(1);
@@ -220,7 +334,9 @@ function range(){
   const d = new Date(); d.setMonth(d.getMonth() - +p);
   return {since: d.toISOString().slice(0,10), until: today};
 }
-function qs(){ const r = range(); return `since=${r.since}&until=${r.until}&repo=${encodeURIComponent($("#repo").value)}`; }
+let REPOS = [];
+function repoVal(){ const v = ($("#repo").value || "").trim().toLowerCase(); if (!v) return ""; const ex = REPOS.find(r => r.toLowerCase() === v); if (ex) return ex; const m = REPOS.filter(r => r.toLowerCase().includes(v)); return m.length === 1 ? m[0] : ""; }
+function qs(){ const r = range(); return `since=${r.since}&until=${r.until}&repo=${encodeURIComponent(repoVal())}`; }
 // location.origin never carries user:password, so fetch works however the page was opened; the browser
 // re-sends the Basic login it already has for this origin
 const api = p => fetch(location.origin + p, {credentials: "same-origin"}).then(r => { if (r.status === 401) { location.href = "/login"; return null; } return r.ok ? r.json() : null; });
@@ -233,30 +349,30 @@ async function boot(){
   document.body.classList.toggle("self", ME.role === "self");
   $("#who").textContent = `${ME.name || ME.login} · ${ME.role}`;
   if (ME.source === "github" || ME.source === "viewer") $("#out").hidden = false;
-  if (ME.role === "self") { S.user = ME.uid; $("#teamBtn").hidden = true; }
+  if (ME.role === "self") { S.user = ME.uid; $("#teamBtn").hidden = true; $("#raBtn").hidden = true; $("#brBtn").hidden = true; $("#dyBtn").hidden = true; }
   if (ME.role === "admin" && !KIOSK) {
     $("#nav").hidden = false;
     const sc = document.createElement("script"); sc.src = "/admin.js"; document.head.appendChild(sc);
-    document.querySelectorAll("[data-admin]").forEach(b => b.onclick = () => Admin.show(b.dataset.admin));
+    document.querySelectorAll("[data-admin]").forEach(b => b.onclick = () => nav("/admin/" + b.dataset.admin));
+    $("#meetBtn").onclick = () => nav("/oneonone");
   }
   const m = await api("/api/meta");
-  for (const r of m.repos) $("#repo").insertAdjacentHTML("beforeend", `<option>${esc(r)}</option>`);
+  REPOS = m.repos; $("#repoList").innerHTML = m.repos.map(r => `<option value="${esc(r)}"></option>`).join("");
   $("#meta").textContent = `Data ${m.first ? d10(m.first)+" → "+d10(m.last) : "empty"} · last sync ${m.last_run ? d10(m.last_run) : "never"} ${m.pending_eval != null ? ` · ${m.pending_eval} PRs awaiting evaluation` : ""} · rubric ${m.rubric_version}${m.engines&&m.engines.heuristic?` · ${m.engines.heuristic} rule-based estimates`:""}`;
-  const h = new URLSearchParams(location.hash.slice(1));
-  if (h.get("user") && ME.role !== "self") S.user = h.get("user");
   await refresh();
   if (KIOSK) {                                    // office TV: keep it fresh, optionally cycle through people (?rotate=20 seconds)
     setInterval(refresh, 5 * 60 * 1000);
     const rot = +params.get("rotate");
-    if (rot) { let i = -1; setInterval(() => { if (!S.team.length) return; i = (i + 1) % (S.team.length + 1); if (i === S.team.length) showTeam(); else { S.user = S.team[i].uid; renderUsers(); showUser(S.user); } }, rot * 1000); }
+    if (rot) { let i = -1; setInterval(() => { if (!S.team.length) return; i = (i + 1) % (S.team.length + 1); if (i === S.team.length) showTeam(); else openUser(S.team[i].uid); }, rot * 1000); }
   }
 }
 function leaveAdmin(){ if (window.Admin && Admin.stop) Admin.stop(); document.body.classList.remove("admin-view"); document.querySelectorAll("[data-admin]").forEach(b => b.classList.remove("on")); }
 async function refresh(){
   S.team = await api(`/api/team?${qs()}`) || [];
-  renderUsers();
-  S.user ? showUser(S.user) : showTeam();
+  $("#peopleList").innerHTML = S.team.map(t => `<option value="${esc(label(t))}"></option>`).join("");
+  route();
 }
+window.addEventListener("hashchange", () => { if (ME && ME.role) route(); });
 function renderUsers(){
   const q = $("#q").value.toLowerCase();
   const list = S.team.filter(u => !q || (label(u)+" "+(u.name||"")).toLowerCase().includes(q));
@@ -266,7 +382,7 @@ function renderUsers(){
       <div class="nm"><b>${esc(label(u))}</b><span>${u.prs ? `${u.prs} PR${u.prs===1?"":"s"} · ${u.repos||0} project${u.repos===1?"":"s"}` : u.contributed ? `commits in ${u.contributed} shared PR${u.contributed===1?"":"s"}` : `reviews/commits only`}</span></div>
       ${badge(u.overall)}
     </div>`).join("") || `<div class="empty small">No activity in this period</div>`;
-  document.querySelectorAll(".u").forEach(el => el.onclick = () => { S.user = el.dataset.uid; location.hash = "user="+encodeURIComponent(S.user); renderUsers(); showUser(S.user); });
+  document.querySelectorAll(".u").forEach(el => el.onclick = () => openUser(el.dataset.uid));
 }
 
 function sortRows(rows, key, dir){ return [...rows].sort((a,b) => ((a[key] ?? -1) > (b[key] ?? -1) ? 1 : (a[key] ?? -1) < (b[key] ?? -1) ? -1 : 0) * dir); }
@@ -286,9 +402,10 @@ const SEV = [["blocker", "Blocker", "var(--bad)"], ["major", "Major", "var(--maj
 
 async function showTeam(){
   leaveAdmin();
-  S.user = null; history.replaceState(null, "", location.pathname); renderUsers();
+  const tok = navSeq;
   $("#main").innerHTML = `<div class="empty">Loading overview…</div>`;
   const o = await api(`/api/overview?${qs()}`);
+  if (tok !== navSeq) return;
   if (!o) { $("#main").innerHTML = `<div class="empty">Could not load the overview.</div>`; return; }
   const k = o.kpis, pv = o.previous, C = Charts, kp = C.kpi;
   const unscored = k.prs - k.evaluated;
@@ -307,7 +424,7 @@ async function showTeam(){
       ${badge(t.overall)}</div>`;
   const hasData = k.prs > 0;
   $("#main").innerHTML = `
-    <div class="page-h"><div><h2>Team overview</h2><div class="sub">${esc(periodText(o))} · ${k.people} ${k.people === 1 ? "person" : "people"} · ${o.projects.length} project${o.projects.length === 1 ? "" : "s"}${$("#repo").value ? " (filtered: " + esc($("#repo").value.split("/").pop()) + ")" : ""}</div></div>
+    <div class="page-h"><div><h2>Team overview</h2><div class="sub">${esc(periodText(o))} · ${k.people} ${k.people === 1 ? "person" : "people"} · ${o.projects.length} project${o.projects.length === 1 ? "" : "s"}${repoVal() ? " (filtered: " + esc(repoVal().split("/").pop()) + ")" : ""}</div></div>
       ${unscored > 0 ? `<span class="pill" title="These PRs are collected but have no score yet. An admin can score them from Run.">${unscored} PR${unscored === 1 ? "" : "s"} not scored yet</span>` : ""}</div>
     ${hasData ? `
     <div class="hero">
@@ -369,10 +486,9 @@ async function showTeam(){
   const drawTable = () => {
     const rows = sortRows(S.team, S.sort.key, S.sort.dir);
     $("#scorecard").innerHTML = rows.length ? table(cols, rows, 1) : '<div class="empty">No people found in this period.</div>';
-    wire($("#scorecard"), rows, u => { S.user = u.uid; location.hash = "user=" + encodeURIComponent(u.uid); renderUsers(); showUser(u.uid); }, drawTable);
+    wire($("#scorecard"), rows, u => openUser(u.uid), drawTable);
   };
   drawTable();
-  const openUser = uid => { S.user = uid; location.hash = "user=" + encodeURIComponent(uid); renderUsers(); showUser(uid); };
   document.querySelectorAll("#topList .pitem, #coachList .pitem").forEach(el => el.onclick = () => openUser(el.dataset.uid));
   document.querySelectorAll("#attnList .attn").forEach(el => el.onclick = () => openPr(el.dataset.pr));
   document.querySelectorAll("#projChart .hb").forEach(el => el.onclick = () => { $("#repo").value = el.dataset.k; refresh(); });
@@ -380,23 +496,50 @@ async function showTeam(){
   const sl = $("#stdLink"); if (sl) sl.onclick = e => { e.preventDefault(); $("#stdBtn").click(); };
 }
 
-async function showUser(uid){
-  leaveAdmin();
-  const d = await api(`/api/user/${encodeURIComponent(uid)}?${qs()}`);
-  if (!d) { $("#main").innerHTML = `<div class="empty">User not found</div>`; return; }
-  const s = d.summary || {}, u = d.user;
-  const C = Charts, kp = C.kpi;
-  const dims = [["commit_msg", "Commit messages", "Commits"], ["code_quality", "Code quality", "Code"], ["validation", "Validation & tests", "Validation"], ["review_response", "Review handling", "Reviews"]];
+// ---- Routing: every view has its own address (#/overview, #/people/<id>[/prs|reviews|pushes|issues|feedback], #/oneonone[/<id>])
+let navSeq = 0;
+function nav(path){ const h = "#" + path; if (location.hash === h) route(); else location.hash = h; }
+const openUser = (uid, page) => nav(`/people/${encodeURIComponent(uid)}${page ? "/" + page : ""}`);
+function setChrome(kind){      // kind: overview | people | repo-audit | oneonone
+  document.body.classList.toggle("wide-route", kind === "repo-audit" || kind === "oneonone" || kind === "branches" || kind === "admin" || kind === "daily");
+  const m = {teamBtn: "overview", dyBtn: "daily", raBtn: "repo-audit", meetBtn: "oneonone", brBtn: "branches"};
+  for (const id in m) { const b = document.getElementById(id); if (b) b.classList.toggle("on", m[id] === kind); }
+  const sb = $("#sideBtn"); if (sb) sb.hidden = kind === "repo-audit" || kind === "oneonone" || kind === "branches" || kind === "admin" || kind === "daily" || document.body.classList.contains("self") || KIOSK;
+}
+function route(){
+  navSeq++;
+  let h = location.hash.slice(1);
+  if (h.startsWith("user=")) { h = "/people/" + h.slice(5); history.replaceState(null, "", location.pathname + location.search + "#" + h); }   // old links
+  let seg = h.split("/").filter(Boolean).map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });
+  if (ME.role === "self") seg = ["people", ME.uid, seg[0] === "people" && seg[1] === ME.uid ? seg[2] : undefined];
+  if (seg[0] === "people" && seg[1]) { setChrome("people"); S.user = seg[1]; renderUsers(); return showUser(seg[1], seg[2]); }
+  S.user = null; renderUsers();
+  if (seg[0] === "repo-audit" && ME.role !== "self") { setChrome("repo-audit"); return RepoAudit.show(seg.slice(1)); }
+  if (seg[0] === "daily" && ME.role !== "self") { setChrome("daily"); return Daily.show(); }
+  if (seg[0] === "branches" && ME.role !== "self") { setChrome("branches"); return Branches.show(seg.slice(1)); }
+  if (seg[0] === "oneonone" && ME.role === "admin") { setChrome("oneonone"); return showMeeting(seg[1]); }
+  if (seg[0] === "admin" && ME.role === "admin" && !KIOSK && window.Admin) { setChrome("admin"); return Admin.show(seg[1] || "run"); }
+  setChrome("overview");
+  return showTeam();
+}
+
+const USER_PAGES = [["", "Summary"], ["prs", "Pull requests", "prs"], ["reviews", "As reviewer", "reviews"], ["pushes", "Direct pushes", "pushes"], ["issues", "Issues in their code", "issues"], ["feedback", "Feedback"]];
+async function showUser(uid, page){
+  leaveAdmin(); page = USER_PAGES.some(p => p[0] === page) ? page : "";
+  const tok = navSeq, enc = encodeURIComponent(uid), C = Charts, kp = C.kpi;
+  $("#main").innerHTML = `<div class="empty">Loading…</div>`;
+  const heavy = ["prs", "reviews", "pushes", "issues"].includes(page);
+  const [d, part] = await Promise.all([api(`/api/user/${enc}/summary?${qs()}`), heavy ? api(`/api/user/${enc}/${page}?${qs()}`) : Promise.resolve({})]);
+  if (tok !== navSeq) return;                                  // the user already went somewhere else
+  if (!d || !part) { $("#main").innerHTML = `<div class="empty">User not found</div>`; return; }
+  const s = d.summary || {}, u = d.user, n = d.counts;
   const mean = a => { a = a.filter(v => v != null); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : null; };
-  const ta = key => mean(S.team.map(t => t[key]));                       // team average for the same period
+  const ta = key => mean(S.team.map(t => t[key]));
   const ranked = S.team.filter(t => t.overall != null).sort((a, b) => b.overall - a.overall);
   const rank = ranked.findIndex(t => t.uid === u.uid) + 1;
-  const owned = d.prs.filter(p => p.role === "owner" && p.kind !== "promotion");
-  const states = {merged: owned.filter(p => p.state === "merged").length, open: owned.filter(p => p.state === "open").length, closed: owned.filter(p => p.state === "closed").length};
-  const sev = {blocker: 0, major: 0, minor: 0, nit: 0}; d.my_issues.forEach(i => { sev[i.severity] = (sev[i.severity] || 0) + 1; });
-  const sevParts = SEV.map(x => ({label: x[1], value: sev[x[0]] || 0, color: x[2]}));
   const vs = {vs: "team average"};
-  $("#main").innerHTML = `
+  const hero = `
+    <div class="crumb"><a href="#/overview">Overview</a> › <span>People</span> › <select id="swUser" aria-label="Switch person" style="padding:3px 8px">${S.team.map(t => `<option value="${esc(t.uid)}" ${t.uid === uid ? "selected" : ""}>${esc(label(t))}</option>`).join("")}</select>${page ? ` › <b>${esc((USER_PAGES.find(p => p[0] === page) || [])[1] || "")}</b>` : ""}</div>
     <div class="card uhero">
       <div style="display:flex;gap:14px;align-items:center"><div class="av lg">${esc(initials(u))}</div>
       <div><div style="font-size:20px;font-weight:700">${esc(u.name || u.login || u.uid)}</div>
@@ -406,6 +549,17 @@ async function showUser(uid){
       <div class="small muted" style="max-width:420px">${s.evaluated ? `Based on ${s.evaluated} scored PR${s.evaluated === 1 ? "" : "s"} owned in this period${s.contributed ? ` and commits in ${s.contributed} shared PR${s.contributed === 1 ? "" : "s"}` : ""}.` : "No scored PRs in this period yet."}</div>
       <div>${C.gauge(s.overall, {size: 130, label: "Overall"})}</div>
     </div>
+    <div class="tabs ptabs">${USER_PAGES.map(p => `<button data-p="${p[0]}" class="${p[0] === page ? "on" : ""}">${p[1]}${p[2] ? ` (${n[p[2]]})` : ""}</button>`).join("")}</div>`;
+  const body = $("#main");
+  const finish = html => { body.innerHTML = hero + html; const sw = $("#swUser"); if (sw && ME.role !== "self") sw.onchange = () => openUser(sw.value, page); else if (sw) sw.disabled = true; body.querySelectorAll(".ptabs button").forEach(b => b.onclick = () => openUser(uid, b.dataset.p)); };
+  const pr = id => openPr(id);
+
+  if (page === "") {
+    const dims = [["commit_msg", "Commit messages", "Commits"], ["code_quality", "Code quality", "Code"], ["validation", "Validation & tests", "Validation"], ["review_response", "Review handling", "Reviews"]];
+    const states = n.states, sev = n.severity;
+    const sevParts = SEV.map(x => ({label: x[1], value: sev[x[0]] || 0, color: x[2]}));
+    finish(`
+    <div class="card"><div class="row" style="justify-content:space-between"><div><b>Feedback for the 1:1</b><div class="small muted">Mistakes, gaps and what must change, ready to say. It opens on its own page.</div></div><button id="toFb" class="primary">Open feedback</button></div></div>
     <div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">
       ${kp(s.prs || 0, "PRs owned", {sub: `${states.merged} merged · ${states.open} open · ${states.closed} closed`})}${kp(s.contributed || 0, "Shared PRs", {sub: "commits in others' PRs"})}${kp(s.commits || 0, "Commits authored")}${kp(s.repos || 0, "Projects")}
       ${kp((s.evaluated || 0) + "/" + (s.prs || 0), "Owned PRs scored")}${kp(s.reworked || 0, "Reworked", {tone: s.reworked ? "warn" : "", sub: "later fixed or reverted"})}
@@ -422,34 +576,162 @@ async function showUser(uid){
       <div class="card"><h3>Projects</h3><div class="cap">Average score in each project they worked on.</div>
         ${C.hbars(d.projects.filter(p => p.overall != null).map(p => ({label: p.repo.split("/").pop(), value: p.overall - 1, text: fmt(p.overall), sub: `${p.prs} owned${p.contributed ? " · " + p.contributed + " shared" : ""}`, color: C.col(p.overall)})), {max: 4, empty: "No scored projects yet"})}</div>
       <div class="card"><h3>PR outcomes</h3><div class="cap">What happened to the PRs they own.</div>
-        <div class="donutw">${C.donut([{label: "Merged", value: states.merged, color: "var(--good)"}, {label: "Open", value: states.open, color: "var(--accent)"}, {label: "Closed unmerged", value: states.closed, color: "var(--bad)"}], {size: 130, center: String(owned.length), sub: "PRs"})}
+        <div class="donutw">${C.donut([{label: "Merged", value: states.merged, color: "var(--good)"}, {label: "Open", value: states.open, color: "var(--accent)"}, {label: "Closed unmerged", value: states.closed, color: "var(--bad)"}], {size: 130, center: String(n.owned), sub: "PRs"})}
         ${C.legend([{label: "Merged", value: states.merged, color: "var(--good)"}, {label: "Open", value: states.open, color: "var(--accent)"}, {label: "Closed unmerged", value: states.closed, color: "var(--bad)"}])}</div></div>
       <div class="card"><h3>Issues in their code</h3><div class="cap">By severity, as found in review.</div>
-        <div class="donutw">${C.donut(sevParts, {size: 130, center: String(d.my_issues.length), sub: "issues"})}${C.legend(sevParts)}</div></div>
+        <div class="donutw">${C.donut(sevParts, {size: 130, center: String(n.issues), sub: "issues"})}${C.legend(sevParts)}</div></div>
     </div>
-    <div class="card"><h3>Projects worked on</h3><div id="proj"></div></div>
-    <div class="card"><h3>Issues in their own code (${d.my_issues.length})</h3><div id="myi"></div></div>
-    <div class="card">
-      <div class="tabs"><button data-t="prs">Pull requests (${d.prs.length})</button><button data-t="rev">As reviewer (${d.reviews.length})</button><button data-t="dp">Direct pushes (${d.direct_pushes.length})</button></div>
-      <div id="tab" style="overflow:auto"></div>
-    </div>`;
-  $("#myi").innerHTML = d.my_issues.length ? d.my_issues.map(i=>`<div class="issue"><span class="badge ${sevCls[i.severity]||"s-na"}">${esc(i.severity)}</span><div><a href="#" data-pr="${i.pr_id}">${esc(i.repo.split("/")[1])} #${i.number}</a> <code>${esc(i.file)}${i.line?":"+i.line:""}</code>${i.commit_sha?` <code>${esc(String(i.commit_sha).slice(0,8))}</code>`:""} ${esc(i.issue)}</div></div>`).join("") : `<div class="small muted">No issues traced to their commits.</div>`;
-  $("#myi").querySelectorAll("[data-pr]").forEach(a => a.onclick = e => { e.preventDefault(); openPr(a.dataset.pr); });
-  $("#proj").innerHTML = table([{k:"repo",t:"Project"},{k:"prs",t:"PRs owned",n:1},{k:"contributed",t:"Shared PRs",n:1},{k:"merged",t:"Merged",n:1},{k:"overall",t:"Avg score",n:1,f:r=>badge(r.overall)},{k:"reworked",t:"Reworked",n:1},{k:"ignored",t:"Ignored comments",n:1}], d.projects);
-  const tabs = {
-    prs: () => { const cols = [{k:"repo",t:"Project"},{k:"number",t:"PR",f:r=>`#${r.number} ${esc(r.title)}`},{k:"role",t:"Role",f:r=>r.role==="owner"?`<span class="badge s-na">owner</span>`:`<span class="badge s-ok" title="Committed to ${esc(r.owner)}'s PR">${r.my_commits} commit${r.my_commits===1?"":"s"} in ${esc(r.owner)}'s PR</span>`},{k:"state",t:"State",f:r=>`<span class="badge ${r.state==="merged"?"s-good":r.state==="closed"?"s-bad":"s-ok"}">${esc(r.state==="closed"?"closed (not merged)":r.state)}</span>`},{k:"activity_at",t:"Last activity",nw:1,f:r=>d10(r.activity_at)},
-        {k:"reviewers",t:"Reviewed by"},{k:"commit_msg",t:"Commits",n:1,f:r=>badge(r.commit_msg)},{k:"code_quality",t:"Code",n:1,f:r=>badge(r.code_quality)},
-        {k:"validation",t:"Valid.",n:1,f:r=>badge(r.validation)},{k:"review_response",t:"Review resp.",n:1,f:r=>badge(r.review_response)},{k:"overall",t:"Overall",n:1,f:r=>badge(r.overall)},
-        {k:"flags",t:"Flags",f:r=>[r.kind==="promotion"?`<span class="badge s-na" title="Branch promotion (${esc(r.head_branch)} → ${esc(r.base_branch)}): not scored">promotion</span>`:"", r.reworked?`<span class="badge s-bad">reworked</span>`:"", r.ignored?`<span class="badge s-ok">${r.ignored} ignored</span>`:"", r.ci_status==="FAILURE"?`<span class="badge s-bad">CI red</span>`:"", r.needs_split?`<span class="badge s-ok" title="Shared PR scored before per-person scoring; awaiting re-evaluation">split pending</span>`:""].join(" ")}];
-      const draw = () => { const rows = sortRows(d.prs, (d.prs[0] && S.sort.key in d.prs[0]) ? S.sort.key : "activity_at", S.sort.dir); $("#tab").innerHTML = rows.length ? table(cols, rows, 1) : `<div class="empty">No PRs</div>`; wire($("#tab"), rows, r => openPr(r.id), draw); }; draw(); },
-    rev: () => { const cols = [{k:"repo",t:"Project"},{k:"number",t:"PR",f:r=>`#${r.number} ${esc(r.title)}`},{k:"author",t:"Author"},{k:"size",t:"Lines",n:1},{k:"states",t:"Verdict"},
-        {k:"comments",t:"Comments",n:1},{k:"score",t:"Review score",n:1,f:r=>badge(r.score)},{k:"missed",t:"Missed",f:r=>{const m=JSON.parse(r.missed||"[]");return m.length?`<span class="badge s-bad">${m.length} missed</span> <span class="small">${esc(m[0])}</span>`:""}}];
-      const rows = d.reviews; $("#tab").innerHTML = rows.length ? table(cols, rows, 1) : `<div class="empty">No reviews given</div>`; wire($("#tab"), rows, r => openPr(r.pr_id), tabs.rev); },
-    dp: () => { $("#tab").innerHTML = d.direct_pushes.length ? table([{k:"repo",t:"Project"},{k:"sha",t:"Commit",f:r=>`<code>${esc(r.sha.slice(0,8))}</code>`},{k:"authored_at",t:"Date",nw:1,f:r=>d10(r.authored_at)},{k:"message",t:"Message",f:r=>esc(r.message.split("\n")[0])}], d.direct_pushes) : `<div class="empty">No direct pushes to the default branch</div>`; }
+    <div class="card"><h3>Projects worked on</h3><div id="proj"></div></div>`);
+    $("#proj").innerHTML = table([{k:"repo",t:"Project"},{k:"prs",t:"PRs owned",n:1},{k:"contributed",t:"Shared PRs",n:1},{k:"merged",t:"Merged",n:1},{k:"overall",t:"Avg score",n:1,f:r=>badge(r.overall)},{k:"reworked",t:"Reworked",n:1},{k:"ignored",t:"Ignored comments",n:1}], d.projects);
+    $("#toFb").onclick = () => openUser(uid, "feedback");
+    return;
+  }
+  if (page === "feedback") { finish(`<div id="fbcard"></div>`); loadFeedback(uid); return; }
+  if (page === "prs") {
+    const rows0 = part.prs;
+    const cols = [{k:"repo",t:"Project"},{k:"number",t:"PR",f:r=>`#${r.number} ${esc(r.title)}`},{k:"role",t:"Role",f:r=>r.role==="owner"?`<span class="badge s-na">owner</span>`:`<span class="badge s-ok" title="Committed to ${esc(r.owner)}'s PR">${r.my_commits} commit${r.my_commits===1?"":"s"} in ${esc(r.owner)}'s PR</span>`},{k:"state",t:"State",f:r=>`<span class="badge ${r.state==="merged"?"s-good":r.state==="closed"?"s-bad":"s-ok"}">${esc(r.state==="closed"?"closed (not merged)":r.state)}</span>`},{k:"activity_at",t:"Last activity",nw:1,f:r=>d10(r.activity_at)},
+      {k:"reviewers",t:"Reviewed by"},{k:"commit_msg",t:"Commits",n:1,f:r=>badge(r.commit_msg)},{k:"code_quality",t:"Code",n:1,f:r=>badge(r.code_quality)},
+      {k:"validation",t:"Valid.",n:1,f:r=>badge(r.validation)},{k:"review_response",t:"Review resp.",n:1,f:r=>badge(r.review_response)},{k:"overall",t:"Overall",n:1,f:r=>badge(r.overall)},
+      {k:"flags",t:"Flags",f:r=>[r.kind==="promotion"?`<span class="badge s-na" title="Branch promotion (${esc(r.head_branch)} → ${esc(r.base_branch)}): not scored">promotion</span>`:"", r.reworked?`<span class="badge s-bad">reworked</span>`:"", r.ignored?`<span class="badge s-ok">${r.ignored} ignored</span>`:"", r.ci_status==="FAILURE"?`<span class="badge s-bad">CI red</span>`:"", r.needs_split?`<span class="badge s-ok" title="Shared PR scored before per-person scoring; awaiting re-evaluation">split pending</span>`:""].join(" ")}];
+    finish(`<div class="card"><div id="tab" style="overflow:auto"></div></div>`);
+    const draw = () => { const rows = sortRows(rows0, (rows0[0] && S.sort.key in rows0[0]) ? S.sort.key : "activity_at", S.sort.dir); $("#tab").innerHTML = rows.length ? table(cols, rows, 1) : `<div class="empty">No PRs</div>`; wire($("#tab"), rows, r => pr(r.id), draw); };
+    draw(); return;
+  }
+  if (page === "reviews") {
+    const cols = [{k:"repo",t:"Project"},{k:"number",t:"PR",f:r=>`#${r.number} ${esc(r.title)}`},{k:"author",t:"Author"},{k:"size",t:"Lines",n:1},{k:"states",t:"Verdict"},
+      {k:"comments",t:"Comments",n:1},{k:"score",t:"Review score",n:1,f:r=>badge(r.score)},{k:"missed",t:"Missed",f:r=>{const m=JSON.parse(r.missed||"[]");return m.length?`<span class="badge s-bad">${m.length} missed</span> <span class="small">${esc(m[0])}</span>`:""}}];
+    const rows = part.reviews;
+    finish(`<div class="card"><div id="tab" style="overflow:auto"></div></div>`);
+    $("#tab").innerHTML = rows.length ? table(cols, rows, 1) : `<div class="empty">No reviews given</div>`;
+    wire($("#tab"), rows, r => pr(r.pr_id), () => {}); return;
+  }
+  if (page === "pushes") {
+    const rows = part.direct_pushes;
+    finish(`<div class="card"><div id="tab" style="overflow:auto"></div></div>`);
+    $("#tab").innerHTML = rows.length ? table([{k:"repo",t:"Project"},{k:"sha",t:"Commit",f:r=>`<code>${esc(r.sha.slice(0,8))}</code>`},{k:"authored_at",t:"Date",nw:1,f:r=>d10(r.authored_at)},{k:"message",t:"Message",f:r=>esc(r.message.split("\n")[0])}], rows) : `<div class="empty">No direct pushes to the default branch</div>`;
+    return;
+  }
+  // issues
+  const iss = part.my_issues;
+  finish(`<div class="card"><h3>Issues in their own code (${iss.length})</h3><div id="myi"></div></div>`);
+  $("#myi").innerHTML = iss.length ? iss.map(i=>`<div class="issue"><span class="badge ${sevCls[i.severity]||"s-na"}">${esc(i.severity)}</span><div><a href="#" data-pr="${i.pr_id}">${esc(i.repo.split("/")[1])} #${i.number}</a> <code>${esc(i.file)}${i.line?":"+i.line:""}</code>${i.commit_sha?` <code>${esc(String(i.commit_sha).slice(0,8))}</code>`:""} ${esc(i.issue)}</div></div>`).join("") : `<div class="small muted">No issues traced to their commits.</div>`;
+  $("#myi").querySelectorAll("[data-pr]").forEach(a => a.onclick = e => { e.preventDefault(); pr(a.dataset.pr); });
+}
+
+const FB_HEADS = ["VERDICT", "MISTAKES", "WHERE YOU ARE LACKING", "WHAT MUST CHANGE", "WHAT IS WORKING", "CHECKED AT THE NEXT REVIEW", "QUESTIONS FOR YOU"];
+const fmtText = t => String(t || "").split("\n").map(l => FB_HEADS.includes(l.trim()) || /^FEEDBACK:/.test(l) ? `<h4>${esc(l)}</h4>` : l.trim() ? `<div>${esc(l)}</div>` : "<br>").join("");
+const lvlCls = l => ({Strong: "ok", Good: "ok", Acceptable: "mid", "Below expectations": "bad", Unacceptable: "bad"})[l] || "mid";
+async function send(method, path, body){
+  const r = await fetch(location.origin + path, {method, credentials: "same-origin", headers: {"X-Requested-With": "audit", "Content-Type": "application/json"}, body: body === undefined ? undefined : JSON.stringify(body)});
+  let d = null; try { d = await r.json(); } catch (e) {}
+  if (r.status === 401) { location.href = "/login"; return null; }
+  if (!r.ok) throw new Error((d && d.error) || "HTTP " + r.status);
+  return d;
+}
+function flash(msg, bad){ const t = document.createElement("div"); t.className = "toast" + (bad ? " bad" : ""); t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), bad ? 6000 : 3000); }
+async function copyText(text, btn){
+  try { await navigator.clipboard.writeText(text); }
+  catch (err) { const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select(); try { document.execCommand("copy"); } catch (e2) {} t.remove(); }
+  if (btn) { const o = btn.textContent; btn.textContent = "Copied ✓"; setTimeout(() => { btn.textContent = o; }, 2000); }
+}
+function printSections(sections){            // [{title, text}] -> one clean page each
+  document.querySelectorAll("#printarea").forEach(e => e.remove());
+  const d = document.createElement("div"); d.id = "printarea";
+  d.innerHTML = sections.map(s => `<section class="pa-sec"><h2>${esc(s.title)}</h2>${fmtText(s.text)}</section>`).join("");
+  document.body.appendChild(d); document.body.classList.add("pf");
+  setTimeout(() => { window.print(); setTimeout(() => { document.body.classList.remove("pf"); d.remove(); }, 400); }, 50);
+}
+
+// The feedback card: Strict (admin, default), Coaching tone, AI-written (admin), plus the manager's 1:1 notes (admin).
+async function loadFeedback(uid, host, opts){
+  host = host || $("#fbcard"); opts = opts || {}; if (!host) return;
+  host.innerHTML = `<div class="card"><span class="muted">Preparing the feedback…</span></div>`;
+  const f = await api(`/api/feedback/${encodeURIComponent(uid)}?${qs()}`);
+  if (!f || !host.isConnected) { if (host.isConnected) host.innerHTML = ""; return; }
+  const admin = !!f.strict, ai = f.ai_note;
+  let tab = opts.tab || (admin ? "strict" : "coach");
+  const chips = refs => (refs || []).map(r => `<a href="#" class="chip" data-pr="${r.id}" title="${esc(r.title)}">${esc(r.label)}</a>`).join("");
+  const item = (x, kind) => `<div class="fb-item ${kind}"><b>${esc(x.title)}</b><div>${esc(x.detail)}</div>
+    ${x.action ? `<div class="fb-try"><span>Try</span>${esc(x.action)} ${x.target ? `<i>${esc(x.target)}</i>` : ""}</div>` : ""}
+    ${(x.evidence || []).length ? `<div class="fb-ev">${chips(x.evidence)}</div>` : ""}</div>`;
+  const strictHtml = () => { const S = f.strict; return `<div class="strict">${S.sections.map(sec => {
+      if (sec.key === "verdict") return `<div class="st-verdict ${lvlCls(S.level)}">${S.level ? `<span class="st-lvl">${esc(S.level)}</span>` : ""}${esc(sec.items[0].text)}</div>`;
+      const ol = sec.key === "mistakes" || sec.key === "required", tag = ol ? "ol" : "ul";
+      return `<div class="st-sec ${sec.key}"><h4>${esc(sec.title)}</h4><${tag}>${sec.items.map(it => `<li>${esc(it.text)} ${chips(it.refs)}</li>`).join("")}</${tag}></div>`; }).join("")}</div>`; };
+  const coachHtml = () => `<p class="fb-head">${esc(f.headline)}</p>${f.caveat ? `<div class="note">${esc(f.caveat)}</div>` : ""}
+    <div class="fb-cols">
+      <div><h4 class="fb-h good">What is going well</h4>${f.strengths.map(x => item(x, "good")).join("") || `<div class="muted small">Nothing specific yet.</div>`}</div>
+      <div><h4 class="fb-h warn">What to work on</h4>${f.improvements.map((x, i) => item({...x, title: `${i + 1}. ${x.title}`}, "warn")).join("") || `<div class="muted small">Nothing stands out in this period.</div>`}
+        ${f.reviewer ? item(f.reviewer, "warn") : ""}</div></div>
+    ${f.themes.length ? `<h4 class="fb-h">Recurring themes in the automated review of their PRs</h4>${f.themes.slice(0, 4).map(t => `<div class="fb-theme"><b>${esc(t.theme)}</b><span class="muted">flagged in ${t.prs} PR${t.prs === 1 ? "" : "s"}</span></div>`).join("")}` : ""}
+    <div class="fb-cols"><div><h4 class="fb-h">Suggested 1:1 agenda</h4><ol style="margin:4px 0;padding-left:20px">${f.agenda.map(a => `<li style="margin:4px 0">${esc(a)}</li>`).join("")}</ol></div>
+      <div><h4 class="fb-h">Questions to ask them</h4><ul style="margin:4px 0;padding-left:20px">${f.questions.map(q => `<li style="margin:4px 0">${esc(q)}</li>`).join("")}</ul></div></div>`;
+  const aiHtml = () => ai ? `<div class="small muted" style="margin-bottom:8px">Written by ${esc(ai.model)} on ${esc((ai.created_at || "").slice(0, 10))} for ${esc(ai.since)} to ${esc(ai.until)}${ai.stale ? ` · <b style="color:var(--bad)">newer reviews exist since: write it again</b>` : ""}</div><div class="aitext">${fmtText(ai.text)}</div>`
+    : `<div class="empty small">Not written yet. ${f.ai_available ? "Press <b>Write with AI</b>: it says the same facts in the same strict format." : "Set <code>ANTHROPIC_API_KEY</code> in .env and restart to enable this."}</div>`;
+  const texts = () => tab === "strict" ? f.strict_text : tab === "ai" ? (ai && ai.text) : f.text;
+  const notesHtml = () => !admin ? "" : `<div class="card inner fbnotes"><h4 class="fb-h" style="margin-top:0">Your notes from the 1:1 <span class="muted" style="text-transform:none;letter-spacing:0">(only admins see these)</span></h4>
+      <textarea id="nt-text" class="ed" style="min-height:90px" placeholder="What was said, what they agreed to do, by when…"></textarea>
+      <div class="row" style="margin:6px 0"><button id="nt-save" class="primary">Save note</button></div>
+      ${(f.meeting_notes || []).map(n => `<div class="nt"><div class="small muted">${esc((n.created_at || "").slice(0, 16).replace("T", " "))} · ${esc(n.created_by || "")} <a href="#" data-del="${n.id}">delete</a></div><div style="white-space:pre-wrap">${esc(n.note)}</div></div>`).join("") || `<div class="small muted">No notes yet.</div>`}</div>`;
+  const draw = () => {
+    host.innerHTML = `<div class="card ${opts.large ? "fb-large" : ""}" id="fbcard-in">
+      <div class="row" style="justify-content:space-between"><h3 style="margin:0">${admin ? "Feedback for the 1:1" : "Feedback summary"} <span class="info">${esc(f.person.name)}</span></h3>
+        <div class="row" id="fbbtns"><button id="fbCopy" class="primary">Copy as text</button><button id="fbPrint">Print</button>${admin ? `<button id="fbPdf" title="A two-page PDF report you can send">Download PDF</button>` : ""}
+          ${admin ? `<button id="fbAi" ${f.ai_available ? "" : "disabled"} title="${f.ai_available ? "Have the model write this in the strict format" : "ANTHROPIC_API_KEY is not set on the server"}">Write with AI</button>` : ""}</div></div>
+      ${admin ? `<div class="tabs" style="margin-top:10px"><button data-ft="strict" class="${tab === "strict" ? "on" : ""}">Strict (as you would say it)</button><button data-ft="ai" class="${tab === "ai" ? "on" : ""}">AI-written${ai ? "" : " (not yet)"}</button><button data-ft="coach" class="${tab === "coach" ? "on" : ""}">Coaching tone</button></div>`
+        : `<div class="cap" style="margin:6px 0 0">Written from the automated reviews of ${f.process.scored_prs} scored PRs. Click a PR chip for the evidence.</div>`}
+      <div id="fbbody" style="margin-top:8px">${tab === "strict" ? strictHtml() : tab === "ai" ? aiHtml() : coachHtml()}</div>
+      <div class="small muted" style="margin-top:10px">Built from the automated PR reviews of ${f.process.scored_prs} scored PRs. Check the examples before the meeting.</div>${notesHtml()}</div>`;
+    host.querySelectorAll("[data-pr]").forEach(a => a.onclick = e => { e.preventDefault(); openPr(a.dataset.pr); });
+    host.querySelectorAll("[data-ft]").forEach(b => b.onclick = () => { tab = b.dataset.ft; draw(); });
+    $("#fbCopy").onclick = e => { const t = texts(); if (!t) { flash("Nothing to copy on this tab yet", true); return; } copyText(t, e.target); };
+    const pb = $("#fbPdf"); if (pb) pb.onclick = () => { window.location.href = `/api/feedback/${encodeURIComponent(uid)}/pdf?${qs()}`; };
+    $("#fbPrint").onclick = () => { const t = texts(); if (!t) { flash("Nothing to print on this tab yet", true); return; } printSections([{title: f.person.name, text: t}]); };
+    const ab = $("#fbAi"); if (ab) ab.onclick = async () => {
+      ab.disabled = true; ab.textContent = "Writing…";
+      try {
+        const r = range(), job = await send("POST", "/api/jobs", {kind: "feedback", uids: [uid], since: r.since < "1900" ? undefined : r.since, until: r.until > "9000" ? undefined : r.until});
+        for (let i = 0; i < 90; i++) { await new Promise(r2 => setTimeout(r2, 2000)); const j = await api(`/api/jobs/${job.id}`); if (j && !["queued", "running"].includes(j.status)) { if (j.error || (j.summary && j.summary.failed && j.summary.failed.length)) throw new Error(j.error || j.summary.failed[0].error); break; } }
+        flash("Written"); loadFeedback(uid, host, {...opts, tab: "ai"});
+      } catch (e) { flash(e.message, true); ab.disabled = false; ab.textContent = "Write with AI"; }
+    };
+    const sv = $("#nt-save"); if (sv) sv.onclick = async () => { try { await send("POST", `/api/feedback/${encodeURIComponent(uid)}/note`, {note: $("#nt-text").value}); flash("Note saved"); loadFeedback(uid, host, {...opts, tab}); } catch (e) { flash(e.message, true); } };
+    host.querySelectorAll("[data-del]").forEach(a => a.onclick = async e => { e.preventDefault(); if (confirm("Delete this note?")) { await send("DELETE", `/api/feedback/note/${a.dataset.del}`); loadFeedback(uid, host, {...opts, tab}); } });
   };
-  const go = t => { S.tab = t; document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.t===t)); tabs[t](); };
-  document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => go(b.dataset.t));
-  go(S.tab);
+  draw();
+}
+
+// 1:1 mode (admins): everyone worst-first, the strict feedback for the one you pick, your notes, print for everyone.
+const meetHidden = () => { try { return localStorage.getItem("meetlist") === "off"; } catch (e) { return false; } };
+async function showMeeting(uid){
+  leaveAdmin(); document.body.classList.add("admin-view"); S.user = null;
+  $("#main").innerHTML = `<div class="empty">Loading the 1:1 list…</div>`;
+  const list = await api(`/api/oneonone?${qs()}`);
+  if (!list) { $("#main").innerHTML = `<div class="empty">Could not load the 1:1 list.</div>`; return; }
+  $("#main").innerHTML = `<div class="page-h"><div><h2>1:1 mode</h2><div class="sub">${list.length} people with scored work, lowest scores first. Pick one to open their strict feedback and write your notes.</div></div>
+      <div class="row"><button id="mList" title="Hide or show the list of people">☰ People list</button><button id="mAll" title="One page per person">Print everyone</button><button id="mAi" title="Have the model write the strict feedback for everyone">Write everyone with AI</button></div></div>
+    <div class="meet ${meetHidden() ? "nolist" : ""}"><div class="meet-list"><input id="mq" placeholder="Search people…" aria-label="Search people" style="width:100%"><div id="mlist" style="display:flex;flex-direction:column;gap:8px">${list.map(p => `<div class="mi ${p.uid === uid ? "sel" : ""}" data-uid="${esc(p.uid)}"><div class="row" style="justify-content:space-between;gap:6px"><b>${esc(p.name)}</b>${badge(p.overall)}</div>
+        <div class="small muted">${esc(p.level || "")} · ${p.scored_prs} scored PRs</div>
+        <div class="mchips">${p.blockers ? `<span class="badge s-bad">${p.blockers} blocker${p.blockers === 1 ? "" : "s"}</span>` : ""}${p.merged_without_approval ? `<span class="badge s-ok">${p.merged_without_approval} unapproved merges</span>` : ""}${p.ai ? `<span class="badge ${p.ai_stale ? "s-ok" : "s-good"}">AI note${p.ai_stale ? " (old)" : ""}</span>` : ""}${p.notes ? `<span class="badge s-na">${p.notes} note${p.notes === 1 ? "" : "s"}</span>` : ""}</div></div>`).join("") || `<div class="empty small">No scored work in this period.</div>`}</div></div>
+      <div class="meet-main" id="meetMain"><div class="empty">Pick a person on the left.</div></div></div>`;
+  let mview = "discuss";
+  $("#mq").oninput = e => { const q = e.target.value.toLowerCase(); document.querySelectorAll(".mi").forEach(x => { x.hidden = !!q && !x.textContent.toLowerCase().includes(q); }); };
+  $("#mList").onclick = () => { const off = document.querySelector(".meet").classList.toggle("nolist"); try { localStorage.setItem("meetlist", off ? "off" : "on"); } catch (e) {} };
+  const open = id => {
+    document.querySelectorAll(".mi").forEach(e => e.classList.toggle("sel", e.dataset.uid === id));
+    const p = list.find(x => x.uid === id) || {};
+    $("#meetMain").innerHTML = `<div class="mhead"><div class="av lg">${esc(initials(p))}</div><div style="flex:1"><div style="font-size:20px;font-weight:700">${esc(p.name || id)}</div><div class="small muted">${esc(p.level || "")}${p.scored_prs != null ? " · " + p.scored_prs + " scored PRs" : ""}</div></div>
+        <div class="prof-tabs" style="margin:0"><button data-v="discuss">To discuss</button><button data-v="profile">Full profile</button></div></div><div id="mview"></div>`;
+    const go = v => { mview = v; $("#meetMain").querySelectorAll("[data-v]").forEach(b => b.classList.toggle("on", b.dataset.v === v)); if (v === "discuss") loadFeedback(id, $("#mview"), {large: true}); else Profile.show(id, $("#mview")); };
+    $("#meetMain").querySelectorAll("[data-v]").forEach(b => b.onclick = () => go(b.dataset.v));
+    go(mview);
+  };
+  document.querySelectorAll(".mi").forEach(e => e.onclick = () => open(e.dataset.uid));
+  $("#mAll").onclick = async () => { const all = await api(`/api/feedback_all?${qs()}`); if (!all || !all.length) { flash("Nobody to print", true); return; }
+    printSections(all.map(p => ({title: p.name, text: p.ai_text || p.text}))); };
+  $("#mAi").onclick = async e => { if (!confirm("Write the strict feedback for everyone with the model? It costs a few cents per person.")) return;
+    try { const r = range(); await send("POST", "/api/jobs", {kind: "feedback", since: r.since < "1900" ? undefined : r.since, until: r.until > "9000" ? undefined : r.until}); flash("Started: follow it on Jobs. Reopen 1:1 mode when it is done."); } catch (err) { flash(err.message, true); } };
+  if (uid) open(uid);
 }
 
 const sevCls = {blocker:"s-bad", major:"s-bad", minor:"s-ok", nit:"s-na"};
@@ -514,9 +796,24 @@ function closePr(){ $("#drawer").classList.remove("open"); $("#scrim").classList
 $("#scrim").onclick = closePr;
 document.addEventListener("keydown", e => { if (e.key === "Escape") closePr(); });
 $("#period").onchange = () => { $("#custom").style.display = $("#period").value==="custom" ? "" : "none"; refresh(); };
-$("#since").onchange = $("#until").onchange = $("#repo").onchange = refresh;
+$("#since").onchange = $("#until").onchange = refresh;
+$("#repo").onchange = () => { const v = repoVal(); $("#repo").value = v; refresh(); };
+$("#repo").onfocus = e => e.target.select();
+$("#gq").onchange = () => { const v = $("#gq").value.trim().toLowerCase(); if (!v) return; const t = S.team.find(x => label(x).toLowerCase() === v) || S.team.filter(x => (label(x) + " " + (x.name || "")).toLowerCase().includes(v))[0]; $("#gq").value = ""; if (t) openUser(t.uid); else flash("Nobody matches that name", true); };
 $("#q").oninput = renderUsers;
-$("#teamBtn").onclick = () => showTeam();
+$("#teamBtn").onclick = () => nav("/overview");
+$("#raBtn").onclick = () => nav("/repo-audit");
+$("#brBtn").onclick = () => nav("/branches");
+$("#dyBtn").onclick = () => nav("/daily");
+try { if (localStorage.getItem("side") === "off") document.body.classList.add("noside"); } catch (e) {}
+const toggleSide = () => { const off = document.body.classList.toggle("noside"); try { localStorage.setItem("side", off ? "off" : "on"); } catch (e) {} };
+$("#sideBtn").onclick = $("#hideSide").onclick = $("#showSide").onclick = toggleSide;
+// light / dark switch: the choice is remembered; without one the page follows the system
+const isDark = () => { const t = document.documentElement.dataset.theme; return t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches; };
+const paintTheme = () => { const b = $("#themeBtn"); b.textContent = isDark() ? "☀️" : "🌙"; b.title = isDark() ? "Switch to light (morning) mode" : "Switch to dark mode"; };
+$("#themeBtn").onclick = () => { const t = isDark() ? "light" : "dark"; document.documentElement.dataset.theme = t; try { localStorage.setItem("theme", t); } catch (e) {} paintTheme(); route(); };
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintTheme);
+paintTheme();
 $("#dashBtn").onclick = () => refresh();
 $("#out").onclick = async () => { await fetch("/auth/logout", {method: "POST", credentials: "same-origin", headers: {"X-Requested-With": "audit"}}); location.href = "/login"; };
 $("#stdBtn").onclick = async () => {

@@ -3,18 +3,80 @@
 Roles (see auth.py): admin = everything, viewer = read everything, self = read only your own data.
 Mutating requests need an admin and the CSRF header. The data API enforces the role on the server; the UI only hides things.
 """
-import base64, datetime, hmac, http.server, json, os, re, sys, threading, time, urllib.parse, webbrowser
+import base64, copy, datetime, hmac, http.server, json, os, re, sys, threading, time, traceback, urllib.parse, webbrowser
 from pathlib import Path
-import store, control, auth, skill, routing, scoring, jobs
+import store, control, auth, skill, routing, scoring, jobs, feedback
 
 HERE = Path(__file__).resolve().parent
 DASH = HERE / "dashboard"
-PAGES = {"/": "index.html", "/index.html": "index.html", "/admin.js": "admin.js", "/charts.js": "charts.js", "/login": "login.html"}
+PAGES = {"/": "index.html", "/index.html": "index.html", "/admin.js": "admin.js", "/charts.js": "charts.js", "/repoaudit.js": "repoaudit.js", "/branches.js": "branches.js", "/daily.js": "daily.js", "/profile.js": "profile.js", "/login": "login.html"}
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 MAX_BODY = 1_500_000
 LOCAL_ADMIN = {"role": "admin", "login": "local", "name": "Local user", "uid": None, "source": "local"}
 _repo_cache = {}
+
+
+class Cache:
+    """Results of the heavy dashboard queries, kept while the database file is unchanged (any commit changes its timestamp), so
+    clicking around costs nothing after the first load. Callers get their own copy, so they may modify what they receive."""
+    def __init__(self, db_path):
+        self.paths, self.items, self.lock = [str(db_path), str(db_path) + "-journal"], {}, threading.Lock()
+
+    def version(self):
+        out = []
+        for p in self.paths:
+            try:
+                st = os.stat(p)
+                out.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                out.append(None)
+        return tuple(out)
+
+    def get(self, key, fn):
+        v = self.version()
+        with self.lock:
+            hit = self.items.get(key)
+        if hit and hit[0] == v and time.time() - hit[1] < 1800:
+            return copy.deepcopy(hit[2])
+        val = fn()
+        with self.lock:
+            if len(self.items) > 600:
+                self.items.clear()
+            self.items[key] = (v, time.time(), val)
+        return copy.deepcopy(val)
+
+
+USER_PARTS = ("summary", "prs", "reviews", "pushes", "issues")
+
+
+def user_part(d, part):
+    """One page's worth of a person's data (the full detail is big; pages load only what they show)."""
+    if part == "prs":
+        return {"prs": d["prs"]}
+    if part == "reviews":
+        return {"reviews": d["reviews"]}
+    if part == "pushes":
+        return {"direct_pushes": d["direct_pushes"]}
+    if part == "issues":
+        return {"my_issues": d["my_issues"]}
+    owned = [p for p in d["prs"] if p["role"] == "owner" and p["kind"] != "promotion"]
+    sev = {}
+    for i in d["my_issues"]:
+        sev[i["severity"]] = sev.get(i["severity"], 0) + 1
+    return {"user": d["user"], "aliases": d["aliases"], "summary": d["summary"], "projects": d["projects"], "trend": d["trend"],
+            "counts": {"prs": len(d["prs"]), "owned": len(owned), "reviews": len(d["reviews"]), "pushes": len(d["direct_pushes"]), "issues": len(d["my_issues"]),
+                       "states": {s: sum(1 for p in owned if p["state"] == s) for s in ("merged", "open", "closed")}, "severity": sev}}
+
+
+def default_window():
+    """The dashboard's default view (last 3 months to today): the one worth keeping warm."""
+    t = datetime.date.today()
+    m = t.month - 3
+    y = t.year + (m - 1) // 12
+    m = (m - 1) % 12 + 1
+    day = min(t.day, [31, 29 if y % 4 == 0 and (y % 100 or y % 400 == 0) else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1])
+    return datetime.date(y, m, day).isoformat(), t.isoformat()
 
 
 class HttpError(Exception):
@@ -63,6 +125,31 @@ def clean_job_params(kind, b):
             if not 0 < out["max_usd"] <= 100000:
                 raise ValueError("max_usd must be between 0 and 100000")
         return out
+    if kind == "feedback":
+        out = {"months": _int(b.get("months", 3), "months", 1, 36)}
+        for k in ("since", "until"):
+            if b.get(k):
+                try:
+                    out[k] = datetime.date.fromisoformat(str(b[k])).isoformat()
+                except ValueError:
+                    raise ValueError(f"{k} must be YYYY-MM-DD")
+        if b.get("uids") is not None:
+            if not isinstance(b["uids"], list) or len(b["uids"]) > 200 or not all(isinstance(x, str) and 0 < len(x) < 200 for x in b["uids"]):
+                raise ValueError("uids must be a list of person ids")
+            out["uids"] = b["uids"]
+        if b.get("model"):
+            if b["model"] not in routing.catalog()["models"]:
+                raise ValueError("unknown model")
+            out["model"] = b["model"]
+        return out
+    if kind == "repo_audit":
+        out = {"days": _int(b.get("days", 90), "days", 7, 365)}
+        if b.get("repos") is not None:
+            repos = b["repos"]
+            if not isinstance(repos, list) or len(repos) > 200 or not all(isinstance(r, str) and control.REPO_RE.match(r.strip()) for r in repos):
+                raise ValueError("repos must be a list of owner/name")
+            out["repos"] = [r.strip() for r in repos]
+        return out
     if kind == "try":
         if not control.REPO_RE.match(str(b.get("repo") or "")):
             raise ValueError("repo must be owner/name")
@@ -77,7 +164,7 @@ def clean_job_params(kind, b):
             skill.validate(b["draft"])
             out["draft"] = b["draft"]
         return out
-    raise ValueError("kind must be refresh or try")
+    raise ValueError("kind must be refresh, feedback, repo_audit or try")
 
 
 def _int(v, name, lo, hi):
@@ -112,7 +199,7 @@ def serve(db_path, port, open_browser=False, host="127.0.0.1", readonly=False, p
     else:
         probe = store.connect(db_path, readonly=True)
         try:
-            if not probe.execute("SELECT 1 FROM sqlite_master WHERE name='app_users'").fetchone():
+            if not probe.execute("SELECT 1 FROM sqlite_master WHERE name='meeting_notes'").fetchone():
                 raise SystemExit("This database predates the web app (no app_users table) and --readonly cannot upgrade it. "
                                  "Start the server once without --readonly (or run any audit.py command) to migrate it, then restart.")
         finally:
@@ -120,6 +207,55 @@ def serve(db_path, port, open_browser=False, host="127.0.0.1", readonly=False, p
     runner = None if readonly else jobs.JobRunner(db_path)
     if runner:
         runner.start()
+    cache = Cache(db_path)
+
+    def c_meta(db):
+        return cache.get(("meta",), lambda: store.meta(db))
+
+    def c_team(db, since, until, repo):
+        return cache.get(("team", since, until, repo), lambda: store.team(db, since, until, repo))
+
+    def c_user(db, uid, since, until, repo):
+        return cache.get(("user", uid, since, until, repo), lambda: store.user_detail(db, uid, since, until, repo, team_rows=c_team(db, since, until, repo)))
+
+    def c_overview(db, since, until, repo):
+        return cache.get(("overview", since, until, repo), lambda: store.overview(db, since, until, repo, team_rows=c_team(db, since, until, repo)))
+
+    def c_fb(db, uid, since, until, repo):
+        return cache.get(("fb", uid, since, until, repo), lambda: feedback.build(
+            db, uid, since, until, repo, team_rows=c_team(db, since, until, repo), detail=c_user(db, uid, since, until, repo)))
+
+    halt = threading.Event()
+
+    def warm_loop():
+        """Pre-compute the default view whenever the data changes, so the first click is as fast as the rest."""
+        last = None
+        while not halt.is_set():
+            try:
+                v = cache.version()
+                if v != last:
+                    since, until = default_window()
+                    wdb = store.connect(db_path, readonly=readonly, migrate=False)
+                    try:
+                        c_meta(wdb)
+                        team = c_team(wdb, since, until, None)
+                        c_overview(wdb, since, until, None)
+                        for t in team:
+                            if halt.is_set() or cache.version() != v:
+                                break
+                            if t.get("prs") or t.get("evaluated"):
+                                c_user(wdb, t["uid"], since, until, None)
+                                if t.get("evaluated"):
+                                    c_fb(wdb, t["uid"], since, until, None)
+                            time.sleep(0.02)
+                    finally:
+                        wdb.close()
+                    last = v
+            except Exception:
+                traceback.print_exc()
+            halt.wait(20)
+
+    threading.Thread(target=warm_loop, daemon=True, name="warm-cache").start()
     for p in cfg.problems():
         print(f"WARNING: {p}", file=sys.stderr, flush=True)
 
@@ -317,22 +453,74 @@ def serve(db_path, port, open_browser=False, host="127.0.0.1", readonly=False, p
                 return self.send(200, {**{k: me.get(k) for k in ("role", "login", "name", "uid", "source")}, "readonly": readonly,
                                        "org": cfg.org or None, "can_run": role == "admin" and not readonly})
             if first == "meta":
-                m = store.meta(db)
+                m = c_meta(db)
                 if role == "self":
                     m.update({"repos": self_repos(db, uid), "engines": {}, "pending_eval": None, "last_run": None})
                 return self.send(200, m)
             if first == "overview":
                 if role == "self":
                     raise HttpError(403, "the team overview is for admins and viewers")
-                return self.send(200, store.overview(db, since, until, repo))
+                return self.send(200, c_overview(db, since, until, repo))
+            if first == "daily":
+                if role == "self":
+                    raise HttpError(403, "the daily view is for admins and viewers")
+                return self.send(200, cache.get(("daily", since, until, repo), lambda: store.daily(db, since, until, repo)))
+            if first == "branches":
+                if role == "self":
+                    raise HttpError(403, "the branch review is for admins and viewers")
+                if len(parts) == 1:
+                    return self.send(200, {"branches": store.branches_overview(db, since, until), "period": {"since": since, "until": until}})
+                full = "/".join(parts[1:3])
+                br = q.get("branch") or ""
+                if not any(b["full_name"] == full and b["branch"] == br for b in control.list_branches(db)):
+                    raise HttpError(404, "that branch is not tracked")
+                return self.send(200, {"repo": full, "branch": br, "commits": store.branch_commits_list(db, full, br, since, until)})
+            if first == "repo-audit":
+                if role == "self":
+                    raise HttpError(403, "the repo audit is for admins and viewers")
+                import repo_audit
+                if len(parts) == 1:
+                    return self.send(200, repo_audit.latest(db))
+                d = repo_audit.detail(db, "/".join(parts[1:3]))
+                if not d:
+                    raise HttpError(404, "this repo has not been audited yet")
+                return self.send(200, d)
+            if first == "feedback" and len(parts) == 3 and parts[2] == "pdf":
+                if role != "admin":
+                    raise HttpError(403, "admin only")
+                try:
+                    import report
+                except ImportError:
+                    raise ValueError("PDF export needs: pip install -r requirements-report.txt")
+                f = c_fb(db, parts[1], since, until, repo)
+                if not f:
+                    raise HttpError(404, "not found")
+                name = "".join(c if c.isalnum() or c in "._-" else "_" for c in f["person"]["name"])
+                pdf = report.build_pdf(f, f["process"]["owned_prs"] - f["process"]["scored_prs"], org=cfg.org or None)
+                return self.send(200, pdf, "application/pdf", [("Content-Disposition", f'attachment; filename="Code_review_report_{name}.pdf"')])
+            if first == "feedback" and len(parts) == 2:
+                if role == "self" and parts[1] != uid:
+                    raise HttpError(403, "you can only see your own feedback")
+                f = c_fb(db, parts[1], since, until, repo)
+                if f and role == "admin":                       # the blunt version, the AI version and the manager's notes are for the manager
+                    f["ai_note"] = feedback.ai_note(db, parts[1])
+                    f["meeting_notes"] = feedback.meeting_notes(db, parts[1])
+                    f["ai_available"] = scoring.api_key_present() and not readonly
+                elif f:
+                    f.pop("strict", None); f.pop("strict_text", None)
+                return self.send(200 if f else 404, f or {"error": "not found"})
             if first == "team":
-                t = store.team(db, since, until, repo)
+                t = c_team(db, since, until, repo)
                 return self.send(200, [x for x in t if x["uid"] == uid] if role == "self" else t)
-            if first == "user" and len(parts) == 2:
+            if first == "user" and len(parts) in (2, 3):
                 if role == "self" and parts[1] != uid:
                     raise HttpError(403, "you can only see your own page")
-                d = store.user_detail(db, parts[1], since, until, repo)
-                return self.send(200 if d else 404, d or {"error": "not found"})
+                if len(parts) == 3 and parts[2] not in USER_PARTS:
+                    raise HttpError(404, "not found")
+                d = c_user(db, parts[1], since, until, repo)
+                if not d:
+                    raise HttpError(404, "not found")
+                return self.send(200, user_part(d, parts[2]) if len(parts) == 3 else d)
             if first == "pr" and len(parts) == 2:
                 pr_id = int(parts[1])
                 d = store.pr_detail(db, pr_id)
@@ -353,6 +541,10 @@ def serve(db_path, port, open_browser=False, host="127.0.0.1", readonly=False, p
 
         def api_admin_get(self, db, parts, q):
             first = parts[0]
+            if first == "oneonone":
+                return self.send(200, self.oneonone(db, q))
+            if first == "feedback_all":
+                return self.send(200, self.feedback_all(db, q))
             if first == "settings":
                 import github
                 files, h, source = skill.active(db)
@@ -364,6 +556,8 @@ def serve(db_path, port, open_browser=False, host="127.0.0.1", readonly=False, p
                     "concurrency": int(os.environ.get("AUDIT_CONCURRENCY", 3))})
             if first == "github" and parts[1:] == ["repos"]:
                 return self.send(200, self.github_repos(db, q))
+            if first == "branches":
+                return self.send(200, control.list_branches(db))
             if first == "repos":
                 counts = {r[0]: r[1] for r in db.execute("SELECT r.full_name, count(p.id) FROM repos r LEFT JOIN pull_requests p ON p.repo_id=r.id GROUP BY r.id")}
                 return self.send(200, [{**t, "prs": counts.get(t["full_name"], 0)} for t in control.list_tracked(db)])
@@ -391,6 +585,35 @@ def serve(db_path, port, open_browser=False, host="127.0.0.1", readonly=False, p
                 return self.send(200, {"app_users": control.list_app_users(db),
                                        "people": [dict(r) for r in db.execute("SELECT uid, login, name FROM users WHERE is_bot=0 ORDER BY COALESCE(login,name)")]})
             raise HttpError(404, "not found")
+
+        @staticmethod
+        def _people_with_scores(db, since, until, repo):
+            return [t for t in c_team(db, since, until, repo) if (t.get("evaluated") or 0) >= 1]
+
+        def oneonone(self, db, q):
+            """Everyone with scored work, worst first, with what to open the meeting with."""
+            since, until, repo = q.get("since", "0000-00-00"), q.get("until", "9999-12-31"), q.get("repo") or None
+            out = []
+            for t in self._people_with_scores(db, since, until, repo):
+                f = c_fb(db, t["uid"], since, until, repo)
+                if not f:
+                    continue
+                notes = feedback.meeting_notes(db, t["uid"])
+                ai = feedback.ai_note(db, t["uid"])
+                out.append({"uid": t["uid"], "name": f["person"]["name"], "overall": f["stats"]["overall"], "level": f["strict"]["level"], "scored_prs": f["process"]["scored_prs"],
+                            "blockers": f["process"]["blockers"], "merged_without_approval": f["process"]["merged_without_approval"], "mistakes": len(f["strict"]["sections"][1]["items"]),
+                            "ai": bool(ai), "ai_stale": bool(ai and ai["stale"]), "notes": len(notes), "last_note": notes[0]["created_at"] if notes else None})
+            return sorted(out, key=lambda r: (r["overall"] is None, r["overall"] or 0))
+
+        def feedback_all(self, db, q):
+            since, until, repo = q.get("since", "0000-00-00"), q.get("until", "9999-12-31"), q.get("repo") or None
+            out = []
+            for t in self._people_with_scores(db, since, until, repo):
+                f = c_fb(db, t["uid"], since, until, repo)
+                ai = feedback.ai_note(db, t["uid"])
+                if f:
+                    out.append({"uid": t["uid"], "name": f["person"]["name"], "overall": f["stats"]["overall"], "text": f["strict_text"], "ai_text": ai["text"] if ai and not ai["stale"] else None})
+            return sorted(out, key=lambda r: (r["overall"] is None, r["overall"] or 0))
 
         def github_repos(self, db, q):
             import github
@@ -425,6 +648,10 @@ def serve(db_path, port, open_browser=False, host="127.0.0.1", readonly=False, p
                     control.set_setting(db, "schedule", sc, who)
                 db.commit()
                 return self.send(200, {"ok": True})
+            if first == "branches" and method == "POST":
+                control.set_branches(db, str(b.get("repo") or ""), b.get("items") or [])
+                db.commit()
+                return self.send(200, {"ok": True, "branches": control.list_branches(db, b.get("repo"))})
             if first == "repos":
                 if method == "POST":
                     for name in b.get("repos") or [b.get("full_name")]:
@@ -490,6 +717,15 @@ def serve(db_path, port, open_browser=False, host="127.0.0.1", readonly=False, p
                          "state": b.get("state"), "prior_engine": b.get("prior_engine", "none")}
                     i, r = routing.choose(routing.load_rules(db), f)
                     return self.send(200, {"index": i, "rule": r})
+            if first == "feedback":
+                if method == "POST" and len(parts) == 3 and parts[2] == "note":
+                    nid = feedback.add_meeting_note(db, parts[1], b.get("note"), who)
+                    db.commit()
+                    return self.send(200, {"id": nid, "notes": feedback.meeting_notes(db, parts[1])})
+                if method == "DELETE" and len(parts) == 3 and parts[1] == "note":
+                    db.execute("DELETE FROM meeting_notes WHERE id=?", (int(parts[2]),))
+                    db.commit()
+                    return self.send(200, {"ok": True})
             if first == "users":
                 if method in ("POST", "PUT"):
                     uid = control.upsert_app_user(db, b, who)
@@ -512,5 +748,6 @@ def serve(db_path, port, open_browser=False, host="127.0.0.1", readonly=False, p
     try:
         srv.serve_forever()
     finally:
+        halt.set()
         if runner:
             runner.stop()

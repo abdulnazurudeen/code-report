@@ -289,7 +289,7 @@ time.sleep(0.8)
 
 
 def call(method, path, body=None, cookie=None, headers=None, csrf=True):
-    c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=20)
+    c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=60)
     h = {"Host": f"127.0.0.1:{PORT}", **(headers or {})}
     if cookie: h["Cookie"] = cookie
     if csrf and method != "GET": h["X-Requested-With"] = "audit"
@@ -576,5 +576,248 @@ process.stdout.write(JSON.stringify({bad, n: out.length}));
     ok(r.returncode == 0, r.stderr.decode(errors="replace"))
     res = json.loads(r.stdout.decode())
     ok(res["bad"] == [] and res["n"] >= 20, res)
+
+
+# ------------------------------------------------------------------ 6. feedback summary for 1:1s
+import feedback
+fa = feedback.build(db, "gh:101", SINCE, TODAY)
+ok(fa and fa["person"]["name"] and fa["headline"] and fa["text"].startswith("Feedback for"), fa and fa["headline"])
+ok(set(fa) >= {"strengths", "improvements", "themes", "agenda", "questions", "actions", "process", "stats", "text", "serious", "reviewer_stats"}, fa.keys())
+ok("rank" not in fa["text"].lower(), "no ranking in the shareable text")
+ok(all(db.execute("SELECT 1 FROM pull_requests WHERE id=?", (e["id"],)).fetchone() for sec in (fa["strengths"], fa["improvements"]) for x in sec for e in x["evidence"]), "evidence points at real PRs")
+ok(fa["process"]["scored_prs"] == fa["process"]["owned_prs"] and fa["agenda"] and fa["questions"], fa["process"])
+ok(all(len({e["id"] for e in x["evidence"]}) == len(x["evidence"]) for x in fa["improvements"]), "no duplicate PR references")
+ok(feedback.build(db, "gh:nope", SINCE, TODAY) is None, "unknown person")
+ok("no scored PRs" in feedback.build(db, "gh:101", "2001-01-01", "2001-02-01")["headline"], "empty period says so")
+ok(feedback._themes_of("Never merge auth code without a reviewer's approval")[0] == "Security and secrets", "theme: security")
+ok("Tests and validation" in feedback._themes_of("Add unit tests for the new flow") and "Tests and validation" not in feedback._themes_of("the field is required and was restored"), "theme keywords are whole words")
+ok(feedback.POSITIVE.search("Good: clean separation of concerns") and feedback.POSITIVE.search("This went well") and not feedback.POSITIVE.search("Add unit tests"), "praise detection")
+# a person with lots of evidence: build one from planted issues and talking points
+pid = db.execute("SELECT id FROM pull_requests WHERE number=40").fetchone()[0]
+db.execute("UPDATE pr_evaluations SET talking_points=?, code_issues=? WHERE pr_id=?", (json.dumps(["Good: added the timeout test quickly.", "Never merge auth code without a reviewer's approval.", "Add unit tests for the retry path."]),
+           json.dumps([{"severity": "blocker", "file": "gateway/retry.py", "line": 41, "issue": "Retry loop has no cap: can cause a retry storm", "author": None, "commit_sha": None, "caught_by_reviewer": False}]), pid)); db.commit()
+fb = feedback.build(db, "gh:101", SINCE, TODAY)
+ok(any("timeout test" in s["detail"] for s in fb["strengths"]), "praised item becomes a strength")
+ok(fb["improvements"][0]["title"].startswith("Security and correctness") and "1 blocker" in fb["improvements"][0]["detail"], fb["improvements"][0])
+ok(any(t["theme"] == "Security and secrets" for t in fb["themes"]) and fb["serious"][0]["pr"]["label"].endswith("#40"), (fb["themes"], fb["serious"]))
+ok("Examples worth walking through" in fb["text"] and "retry storm" in fb["text"] and "Questions to ask them" in fb["text"] and "automated PR reviews" in fb["text"], fb["text"][:300])
+st, d, _ = call("GET", f"/api/feedback/gh:101?since={SINCE}&until={TODAY}", cookie=VIEWER)
+ok(st == 200 and d["person"]["uid"] == "gh:101" and d["text"], "viewer reads anyone's feedback")
+ok(call("GET", f"/api/feedback/gh:101?since={SINCE}&until={TODAY}", cookie=ASHA)[0] == 200, "self reads their own")
+ok(call("GET", "/api/feedback/gh:102", cookie=ASHA)[0] == 403, "self cannot read someone else's")
+ok(call("GET", "/api/feedback/gh:101")[0] == 401, "login required")
+ok(call("GET", "/api/feedback/gh:nope", cookie=ADMIN2)[0] == 404, "unknown person is 404")
+
+
+# ------------------------------------------------------------------ 7. strict feedback, AI-written version, 1:1 notes
+fs = feedback.build(db, "gh:101", SINCE, TODAY)
+ok(feedback.check_format(fs["strict_text"]) is None, "the rules-based strict text uses every heading in order")
+ok([s["key"] for s in fs["strict"]["sections"]] == ["verdict", "mistakes", "lacking", "required", "working", "checks", "questions"], "strict sections")
+ok(fs["strict"]["level"] in ("Strong", "Good", "Acceptable", "Below expectations", "Unacceptable") and fs["strict"]["level"] in fs["strict"]["verdict"], fs["strict"]["verdict"])
+low = fs["strict_text"].lower()
+ok(not any(w in low for w in ("perhaps", "maybe", "unfortunately", "it might be worth", "try:", "kindly", "just ")), "strict text has no softening words")
+ok("target" in low and "you " in low, "strict text sets targets and speaks to the person")
+ok(all(feedback.level(v) == lvl for v, lvl in ((4.2, "Strong"), (3.6, "Good"), (3.1, "Acceptable"), (2.6, "Below expectations"), (2.4, "Unacceptable"))), "level thresholds")
+ok(feedback.check_format("VERDICT\nx") is not None and feedback.check_format("MISTAKES\nVERDICT\n") is not None, "check_format rejects missing / out-of-order headings")
+ok("planted" not in feedback.make_strict(fs)["verdict"], "make_strict is repeatable")
+ok(skill.feedback_prompt(skill.repo_files()).count("QUESTIONS FOR YOU") >= 1 and "frank" in skill.feedback_prompt({}).lower(), "feedback.md is the writer's prompt (default when a saved version lacks it)")
+skill.validate({**skill.repo_files(), "feedback.md": "# my own feedback rules\nBe blunt."})
+
+
+class FBClient:
+    def __init__(self, *replies):
+        self.replies, self.calls, me = list(replies), [], self
+        class M:
+            def create(s, **p):
+                me.calls.append(p)
+                return Msg(me.replies.pop(0) if len(me.replies) > 1 else me.replies[0], model=p["model"])
+        self.messages = M()
+
+
+good_text = fs["strict_text"]
+fc = FBClient("no headings here", good_text)
+text, usage = feedback.write_ai(fc, "claude-sonnet-5-5", "medium", skill.feedback_prompt({}), fs)
+ok(text == good_text and len(fc.calls) == 2 and "broke the format" in fc.calls[1]["messages"][0]["content"], "a reply that ignores the format is retried once")
+ok(json.loads(fc.calls[0]["messages"][0]["content"].split("\n", 1)[1])["draft"] == good_text, "the model is given the facts and the strict draft")
+try:
+    feedback.write_ai(FBClient("still no headings"), "claude-sonnet-5-5", "medium", "p", fs); raise AssertionError("must fail")
+except RuntimeError as e:
+    ok("strict format" in str(e), e)
+
+# the job writes it for chosen people and stores the latest note
+real_client = scoring._client
+fbc = FBClient(good_text)
+scoring._client = lambda client=None: fbc
+j = run_job({"uids": ["gh:101", "gh:104"], "since": SINCE, "until": TODAY, "model": "claude-haiku-5-5"}, kind="feedback")
+ok(j["status"] == "done" and j["summary"]["written"] >= 1 and j["summary"]["model"] == "claude-haiku-5-5" and not j["summary"]["failed"], j["summary"])
+ok(j["cost_usd"] > 0 and all(c["model"] == "claude-haiku-5-5" and c["system"].startswith("# Strict feedback writer") for c in fbc.calls), "uses feedback.md and the chosen model")
+n = feedback.ai_note(db, "gh:101")
+ok(n and n["text"] == good_text and n["model"] == "claude-haiku-5-5" and n["stale"] is False and n["since"] == SINCE, n)
+db.execute("UPDATE pr_evaluations SET evaluated_at='2999-01-01T00:00:00+00:00' WHERE pr_id IN (SELECT id FROM pull_requests WHERE author_uid='gh:101')"); db.commit()
+ok(feedback.ai_note(db, "gh:101")["stale"] is True, "newer evaluations make the AI note stale")
+os.environ.pop("ANTHROPIC_API_KEY")
+ok(run_job({"uids": ["gh:101"]}, kind="feedback")["status"] == "failed", "needs the API key")
+os.environ["ANTHROPIC_API_KEY"] = "sk-test-secret-123"
+bad = FBClient("no format at all"); scoring._client = lambda client=None: bad
+j = run_job({"uids": ["gh:101"], "since": SINCE, "until": TODAY}, kind="feedback")
+ok(j["status"] == "done" and j["summary"]["written"] == 0 and "strict format" in j["summary"]["failed"][0]["error"], "a person the model fails on is reported, not saved over")
+scoring._client = real_client
+
+# who sees what
+adm = call("GET", f"/api/feedback/gh:101?since={SINCE}&until={TODAY}", cookie=ADMIN2)[1]
+ok(adm["strict_text"] and adm["ai_note"]["text"] == good_text and adm["meeting_notes"] == [] and adm["ai_available"] is True, adm.keys())
+for who, ck in (("viewer", VIEWER), ("self", ASHA)):
+    d = call("GET", f"/api/feedback/gh:101?since={SINCE}&until={TODAY}", cookie=ck)[1]
+    ok("strict" not in d and "strict_text" not in d and "ai_note" not in d and "meeting_notes" not in d and d["text"], f"{who} does not get the blunt version or the manager's notes")
+# the manager's notes
+st, d, _ = call("POST", "/api/feedback/gh:101/note", {"note": "Agreed: no merges without approval. Review again in 4 weeks."}, cookie=ADMIN2)
+ok(st == 200 and len(d["notes"]) == 1 and d["notes"][0]["created_by"] == "alice-gh", d)
+ok(call("POST", "/api/feedback/gh:101/note", {"note": "x"}, cookie=VIEWER)[0] == 403 and call("POST", "/api/feedback/gh:101/note", {"note": "x"}, cookie=ASHA)[0] == 403, "only admins write notes")
+ok(call("POST", "/api/feedback/gh:101/note", {"note": "  "}, cookie=ADMIN2)[0] == 400 and call("POST", "/api/feedback/gh:nope/note", {"note": "x"}, cookie=ADMIN2)[0] == 400, "empty note / unknown person")
+ok(call("GET", f"/api/feedback/gh:101?since={SINCE}&until={TODAY}", cookie=ADMIN2)[1]["meeting_notes"][0]["note"].startswith("Agreed"), "notes come back with the feedback")
+ok(call("DELETE", f"/api/feedback/note/{d['id']}", cookie=ADMIN2)[0] == 200 and call("GET", f"/api/feedback/gh:101?since={SINCE}&until={TODAY}", cookie=ADMIN2)[1]["meeting_notes"] == [], "delete note")
+# 1:1 list and print-all
+st, one, _ = call("GET", f"/api/oneonone?since={SINCE}&until={TODAY}", cookie=ADMIN2)
+ok(st == 200 and len(one) >= 3 and [p["overall"] for p in one] == sorted(p["overall"] for p in one) and {"name", "level", "blockers", "notes", "ai"} <= set(one[0]), one[:1])
+ok(call("GET", f"/api/oneonone?since={SINCE}&until={TODAY}", cookie=VIEWER)[0] == 403 and call("GET", f"/api/feedback_all?since={SINCE}&until={TODAY}", cookie=ASHA)[0] == 403, "1:1 list and print-all are admin only")
+allf = call("GET", f"/api/feedback_all?since={SINCE}&until={TODAY}", cookie=ADMIN2)[1]
+ok(len(allf) == len(one) and all(feedback.check_format(p["text"]) is None for p in allf) and all(p["ai_text"] is None for p in allf if p["uid"] == "gh:101"), "print-all uses the strict text; a stale AI note is not offered")
+# job validation
+for body in ({"kind": "feedback", "model": "gpt-9"}, {"kind": "feedback", "uids": "all"}, {"kind": "feedback", "uids": [1]}, {"kind": "feedback", "since": "yesterday"}):
+    ok(call("POST", "/api/jobs", body, cookie=ADMIN2)[0] == 400, f"refused: {body}")
+st, d, _ = call("POST", "/api/jobs", {"kind": "feedback", "uids": ["gh:101"]}, cookie=ADMIN2)
+ok(st == 200, d)
+call("POST", f"/api/jobs/{d['id']}/cancel", cookie=ADMIN2)
+
+
+# ------------------------------------------------------------------ 8. PDF report and unsent e-mail drafts
+ok(feedback._sentence("Form-sync effect always overwrites the user's in-progress amount on any refetch (e.g. after a background refresh). Second sentence follows here.", 240).endswith("refresh)."),
+   "a sentence is not cut after e.g.")
+ok(feedback._sentence("Short one. Then a second sentence that is definitely long enough to be kept as it is here.", 240).startswith("Short one. Then"), "short first sentence keeps going")
+import importlib.util, email, email.policy
+if importlib.util.find_spec("reportlab"):
+    import report
+    fr = feedback.build(db, "gh:101", SINCE, TODAY)
+    pdf = report.build_pdf(fr, unscored=2, org="gem3s")
+    ok(pdf[:5] == b"%PDF-" and len(pdf) > 4000, "a PDF is produced")
+    ok(len(report.build_pdf(feedback.build(db, "gh:101", "2001-01-01", "2001-02-01"), 0)) > 2000, "even an empty period gives a PDF")
+    eml = WORK / "d.eml"
+    report.write_eml(eml, ["a@example.com"], ["b@example.com", "c@example.com"], "Subject here", "Body here", pdf, "r.pdf")
+    m = email.message_from_binary_file(open(eml, "rb"), policy=email.policy.default)
+    att = list(m.iter_attachments())
+    ok(m["To"] == "a@example.com" and m["Cc"] == "b@example.com, c@example.com" and m["X-Unsent"] == "1" and m["Subject"] == "Subject here", dict(m.items()))
+    ok(len(att) == 1 and att[0].get_filename() == "r.pdf" and att[0].get_content() == pdf, "the PDF is attached unchanged")
+    # command line: one PDF + one draft per person; the person is not copied on their own draft
+    args = NS(people=["asha", "nobody"], months=3, since=SINCE, until=TODAY, out=str(WORK / "exports"), eml=True, email=["asha=asha@example.com"],
+              cc=["asha@example.com", "boss@example.com", "x@example.com"], greet=["asha=Asha"], from_name="Boss", followup=False, body_text=None, reply_id=None)
+    audit.cmd_report(db, args)
+    pdfs, drafts = list((WORK / "exports").glob("*.pdf")), list((WORK / "exports").glob("DRAFT_*.eml"))
+    ok(len(pdfs) == 1 and len(drafts) == 1, (pdfs, drafts))
+    dm = email.message_from_binary_file(open(drafts[0], "rb"), policy=email.policy.default)
+    ok(dm["To"] == "asha@example.com" and dm["Cc"] == "boss@example.com, x@example.com" and "Hi Asha," in dm.get_body(preferencelist=("plain",)).get_content(), dict(dm.items()))
+    # the download endpoint is admin only
+    st, data, r = call("GET", f"/api/feedback/gh:101/pdf?since={SINCE}&until={TODAY}", cookie=ADMIN2)
+    ok(st == 200 and r.getheader("Content-Type") == "application/pdf" and data.startswith("%PDF") and "attachment" in r.getheader("Content-Disposition"), (st, r.getheader("Content-Type")))
+    ok(call("GET", "/api/feedback/gh:101/pdf", cookie=VIEWER)[0] == 403 and call("GET", "/api/feedback/gh:101/pdf", cookie=ASHA)[0] == 403 and call("GET", "/api/feedback/gh:101/pdf")[0] == 401, "viewer, self and anonymous cannot download")
+    ok(call("GET", "/api/feedback/gh:nope/pdf", cookie=ADMIN2)[0] == 404, "unknown person")
+else:
+    print("(reportlab not installed: PDF tests skipped)")
+
+# ------------------------------------------------------------------ 9. person pages and the repo audit
+for part, key in (("summary", "counts"), ("prs", "prs"), ("reviews", "reviews"), ("pushes", "direct_pushes"), ("issues", "my_issues")):
+    st, d, _ = call("GET", f"/api/user/gh:101/{part}?since={SINCE}&until={TODAY}", cookie=ADMIN2)
+    ok(st == 200 and key in d, (part, st))
+ok(call("GET", "/api/user/gh:101/nothing", cookie=ADMIN2)[0] == 404, "unknown page part")
+ok(len(json.dumps(call("GET", f"/api/user/gh:101/summary?since={SINCE}&until={TODAY}", cookie=ADMIN2)[1])) < len(json.dumps(call("GET", f"/api/user/gh:101?since={SINCE}&until={TODAY}", cookie=ADMIN2)[1])), "the summary page is lighter than the full detail")
+
+import repo_audit
+WF = "name: Build@@on:@@  push:@@jobs:@@  b:@@    steps:@@      - run: npm run build@@".replace("@@", "\n")
+class FakeGH:
+    def probe(self, path, accept=None):
+        if path == "/repos/o/r": return 200, json.dumps({"default_branch": "main", "private": True, "pushed_at": "2026-11-01T00:00:00Z"})
+        if "/git/trees" in path: return 200, json.dumps({"tree": [{"path": p_, "type": "blob"} for p_ in ["package.json", "package-lock.json", "README.md", ".env", ".github/workflows/build.yml", "src/a.test.ts"]]})
+        if "contents/package.json" in path: return 200, json.dumps({"scripts": {"test": "jest", "build": "tsc"}})
+        if "contents/.github/workflows" in path: return 200, WF
+        if path.endswith("/protection"): return 404, '{"message":"Branch not protected"}'
+        if "/rules/branches" in path: return 200, "[]"
+        if "actions/runs" in path: return 200, json.dumps({"workflow_runs": []})
+        return 403, "{}"
+facts = repo_audit.collect(FakeGH(), db, "o/r")
+res = repo_audit.evaluate(facts)
+ids = {f["id"]: f for f in res["findings"]}
+ok(facts["protection_state"] == "none" and ids["prot.exists"]["status"] == "fail" and ids["prot.exists"]["severity"] == "critical", "an unprotected branch is critical")
+ok(ids["sec.files"]["status"] == "fail" and ".env" in ids["sec.files"]["detail"], "a committed .env is found")
+ok(ids["ci.pr"]["status"] == "fail" and ids["ci.test"]["status"] == "fail", "workflow without a pull_request trigger / test step")
+ok({"dependabot", "code_scanning", "secret_scanning"} <= set(facts["gaps"]) and ids["sec.secrets"]["status"] == "unknown", "an unreadable check is Unknown, not Fail")
+ok(0 <= res["score"] < 100 and res["grade"] in "ABCDF" and 0 < res["coverage"] < 100, (res["score"], res["coverage"]))
+ok("npm ci" in res["templates"]["ci"]["content"] and "pull_request" in res["templates"]["ci"]["content"] and "dependabot" in res["templates"], "templates follow the stack")
+class GoodGH(FakeGH):
+    def probe(self, path, accept=None):
+        if path.endswith("/protection"): return 200, json.dumps({"required_pull_request_reviews": {"required_approving_review_count": 1, "dismiss_stale_reviews": True}, "required_status_checks": {"contexts": ["ci"]}, "enforce_admins": {"enabled": True}, "allow_force_pushes": {"enabled": False}, "allow_deletions": {"enabled": False}, "required_conversation_resolution": {"enabled": True}})
+        return FakeGH.probe(self, path, accept)
+good = repo_audit.evaluate(repo_audit.collect(GoodGH(), db, "o/r"))
+gids = {f["id"]: f for f in good["findings"]}
+ok(all(gids[k]["status"] == "pass" for k in ("prot.pr", "prot.approvals", "prot.checks", "prot.force", "prot.admins")), "good protection passes")
+ok(good["score"] > res["score"], "the better repo scores higher")
+try:
+    repo_audit.collect(type("X", (), {"probe": lambda self, p, accept=None: (404, "{}")})(), db, "o/missing"); ok(False, "missing repo must fail")
+except ValueError:
+    ok(True, "unreadable repo raises a clear error")
+repo_audit.save(db, facts, res, 1)
+db.commit()
+lat = repo_audit.latest(db)
+ok(lat["repos"][0]["full_name"] == "o/r" and lat["todo"] and lat["permission_gaps"], "latest() groups the to-do list")
+ok(repo_audit.detail(db, "o/r")["templates"]["ci"] and repo_audit.detail(db, "o/none") is None, "detail()")
+st, d, _ = call("GET", "/api/repo-audit", cookie=ADMIN2); ok(st == 200 and d["repos"][0]["full_name"] == "o/r", (st, d))
+ok(call("GET", "/api/repo-audit", cookie=VIEWER)[0] == 200 and call("GET", "/api/repo-audit", cookie=ASHA)[0] == 403 and call("GET", "/api/repo-audit")[0] == 401, "admin and viewer read, self and anonymous cannot")
+st, d, _ = call("GET", "/api/repo-audit/o/r", cookie=VIEWER); ok(st == 200 and d["actions"], (st,))
+ok(call("GET", "/api/repo-audit/o/zzz", cookie=ADMIN2)[0] == 404, "unaudited repo is 404")
+ok(call("POST", "/api/jobs", {"kind": "repo_audit", "repos": ["bad repo"]}, cookie=ADMIN2)[0] == 400, "bad repo name rejected")
+ok(call("POST", "/api/jobs", {"kind": "repo_audit"}, cookie=VIEWER)[0] == 403, "viewer cannot run the audit")
+
+
+# ------------------------------------------------------------------ 10. claims need proof
+fb = feedback.build(db, "gh:101", SINCE, TODAY)
+pr_ = fb["process"]
+ok(all(k in pr_ for k in ("self_merged_unapproved", "merged_others_unapproved", "shipped_unreviewed", "direct_list", "rework_list", "big_list", "no_tests_list")), "every count has its list")
+ok(pr_["direct_pushes"] == len(pr_["direct_list"]) and pr_["reworked"] == len(pr_["rework_list"]) and pr_["big_prs"] == len(pr_["big_list"]), "counts equal the lists behind them")
+ok("Reviewers raised" not in fb["strict_text"] and "Reviewers raised" not in fb["text"], "no claim that reviewers said something the automated review said")
+# a re-applied (rebased / cherry-picked) commit or a squash-merge title is not a direct push
+rid = db.execute("SELECT id FROM repos LIMIT 1").fetchone()[0]
+pid = db.execute("SELECT id FROM pull_requests WHERE repo_id=? AND COALESCE(kind,'change')='change' LIMIT 1", (rid,)).fetchone()[0]
+for sha, pr, msg, at in (("zz1", pid, "feat: x", "2026-01-01T10:00:00Z"), ("zz2", None, "feat: x", "2026-01-01T10:00:00Z"), ("zz3", None, "Fix thing (#77)", "2026-01-02T10:00:00Z"), ("zz4", None, "real direct push", "2026-01-03T10:00:00Z")):
+    db.execute("INSERT INTO commits(repo_id, sha, author_uid, authored_at, message, pr_id, direct_push) VALUES (?,?,?,?,?,?,?)", (rid, sha, "gh:101", at, msg, pr, 0 if pr else 1))
+store.reclassify_direct(db, rid)
+flags = {r[0]: r[1] for r in db.execute("SELECT sha, direct_push FROM commits WHERE sha LIKE 'zz%'")}
+ok(flags == {"zz1": 0, "zz2": 0, "zz3": 0, "zz4": 1}, flags)
+db.execute("DELETE FROM commits WHERE sha LIKE 'zz%'"); db.commit()
+
+# ------------------------------------------------------------------ 11. one repo, one branch per app
+rname = db.execute("SELECT full_name FROM repos LIMIT 1").fetchone()[0]
+rid2 = db.execute("SELECT id FROM repos WHERE full_name=?", (rname,)).fetchone()[0]
+control.set_branches(db, rname, [{"label": "App A", "branch": "AppA_Release"}, {"label": "App B", "branch": "AppB_Release"}])
+for sha, br, merge, via in (("bb1", "AppA_Release", 0, 12), ("bb2", "AppA_Release", 0, None), ("bb3", "AppA_Release", 1, None), ("bb4", "AppB_Release", 0, None)):
+    db.execute("INSERT OR REPLACE INTO branch_commits(repo_id, branch, sha, author_uid, authored_at, message, is_merge, via_pr) VALUES (?,?,?,?,?,?,?,?)", (rid2, br, sha, "gh:101", TODAY + "T10:00:00Z", "m " + sha, merge, via))
+db.commit()
+ov = {b["branch"]: b for b in store.branches_overview(db, SINCE, TODAY)}
+ok(ov["AppA_Release"]["commits"] == 2 and ov["AppA_Release"]["merges"] == 1 and ov["AppA_Release"]["direct"] == 1 and ov["AppA_Release"]["via_pr"] == 1, ov["AppA_Release"])
+ok(ov["AppB_Release"]["direct"] == 1 and ov["AppB_Release"]["people"][0]["commits"] == 1, "per-branch people")
+st, d, _ = call("GET", f"/api/branches?since={SINCE}&until={TODAY}", cookie=ADMIN2); ok(st == 200 and len(d["branches"]) == 2, (st, d))
+ok(call("GET", "/api/branches", cookie=VIEWER)[0] == 200 and call("GET", "/api/branches", cookie=ASHA)[0] == 403 and call("GET", "/api/branches")[0] == 401, "roles")
+st, d, _ = call("GET", f"/api/branches/{rname}?branch=AppA_Release&since={SINCE}&until={TODAY}", cookie=ADMIN2); ok(st == 200 and len(d["commits"]) == 3, (st,))
+ok(call("GET", f"/api/branches/{rname}?branch=Nope", cookie=ADMIN2)[0] == 404, "untracked branch")
+r_ = call("POST", "/api/branches", {"repo": rname, "items": [{"branch": "bad name"}]}, cookie=ADMIN2); ok(r_[0] == 400, ("bad branch name rejected", r_[0], r_[1]))
+st, d, _ = call("POST", "/api/branches", {"repo": rname, "items": [{"label": "Only", "branch": "Only_Branch"}]}, cookie=ADMIN2); ok(st == 200 and len(d["branches"]) == 1, (st, d))
+ok(call("POST", "/api/branches", {"repo": rname, "items": []}, cookie=VIEWER)[0] == 403, "viewer cannot change branches")
+db.execute("DELETE FROM branch_commits"); db.execute("DELETE FROM tracked_branches"); db.commit()
+
+# ---- 12. daily activity (PM view)
+st, d, _ = call("GET", f"/api/daily?since={SINCE}&until={TODAY}", cookie=ADMIN2)
+ok(st == 200 and all(k in d for k in ("commits", "prs", "changes", "reviews", "totals", "prev")), (st, list(d)[:8]))
+ok(d["totals"]["commits"] == len(d["commits"]) and d["totals"]["prs_opened"] >= 1, d["totals"])
+ok(all(c["who"] and c["repo"] and c["d"] for c in d["commits"]), "commit rows carry who, repo and day")
+ok(call("GET", f"/api/daily?since={SINCE}&until={TODAY}", cookie=VIEWER)[0] == 200 and call("GET", "/api/daily", cookie=ASHA)[0] == 403 and call("GET", "/api/daily")[0] == 401, "daily roles")
+st, d1, _ = call("GET", f"/api/daily?since={TODAY}&until={TODAY}", cookie=ADMIN2)
+ok(st == 200 and d1["prev"] and d1["prev"]["until"] < TODAY, d1.get("prev"))
 
 print("\nAPP CHECKS PASSED")

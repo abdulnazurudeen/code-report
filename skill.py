@@ -15,7 +15,7 @@ from store import now
 HERE = Path(__file__).resolve().parent
 SKILL_DIR = HERE / "skills" / "pr-scoring"
 REQUIRED = ("SKILL.md", "rubric.md", "agents/scorer.md")
-NAME_RE = re.compile(r"^(SKILL\.md|rubric\.md|agents/[a-z0-9][a-z0-9-]{0,40}\.md)$")
+NAME_RE = re.compile(r"^(SKILL\.md|rubric\.md|feedback\.md|agents/[a-z0-9][a-z0-9-]{0,40}\.md)$")
 MAX_FILE = 60_000
 MAX_FILES = 12
 MODES = ("single", "agentic")
@@ -136,6 +136,11 @@ def version_files(db, h):
         return repo_files()
     r = db.execute("SELECT files FROM skill_versions WHERE hash=?", (h,)).fetchone()
     return json.loads(r[0]) if r else None
+
+
+def feedback_prompt(files):
+    """Instructions for the strict feedback writer (feedback.md). Older saved skill versions lack it: use the shipped one."""
+    return (files.get("feedback.md") or (SKILL_DIR / "feedback.md").read_text(encoding="utf-8")).strip() + "\n"
 
 
 def system_prompt(files, agent_name):

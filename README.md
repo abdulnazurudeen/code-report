@@ -15,13 +15,33 @@ Who sees what: **admins** run and configure everything, **viewers** (e.g. the of
 
 ## 1. Start it on your computer (10 minutes)
 
-1. **Install Python 3.9 or newer** from https://www.python.org/downloads/ (tick *Add python.exe to PATH*).
-2. **Only if you want AI scoring:** open a terminal in this folder and run `pip install -r requirements-llm.txt`.
-3. **Create your settings file.** Copy `.env.example` to `.env` and fill in the lines marked in section 2.
-   (`.env` stays on your computer; it is never committed.)
-4. **Start it:** double-click **`run_dashboard.bat`**, or run `py audit.py serve --open`.
-   Your browser opens **http://127.0.0.1:8765**. Keep the black window open; close it to stop.
-5. **Load data:** click **Run** in the top bar and follow section 3.
+The app is plain Python. Collecting data, the dashboard and the free rule-based scoring need **nothing but Python**.
+Only AI scoring needs one extra package (`anthropic`), so the steps below put it in a project-local **virtual
+environment** (`.venv`, a private folder of packages; nothing is installed system-wide). Docker is **not** needed to run
+it on your computer; it is only an option for servers (section 5).
+
+Open **PowerShell** (or Command Prompt) in this folder and run:
+
+```powershell
+# 1. one-time: create the virtual environment and install the package for AI scoring (needs Python 3.9+)
+py -3 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements-llm.txt
+
+# 2. one-time: create your settings file, then open .env and fill in the lines described in section 2
+copy .env.example .env
+
+# 3. start the app (opens http://127.0.0.1:8765)
+.venv\Scripts\python audit.py serve --open
+```
+
+- **Python not installed?** Get 3.9 or newer from https://www.python.org/downloads/ and tick *Add python.exe to PATH*.
+- **Easier next time:** double-click **`run_dashboard.bat`**. It uses `.venv` when it exists, otherwise your system
+  Python. Keep the black window open while you use the app; closing it (or pressing Ctrl+C) stops it.
+- **Don't want AI scoring?** Skip the `pip install` line and use `py audit.py serve --open`. Everything else works.
+- **After editing `.env` or pulling new code:** stop the app (Ctrl+C) and start it again.
+- **Port 8765 busy** (you will see an error, or an old copy is still running)? Stop the old one, or use
+  `--port 9000`.
+- **Load data:** click **Run** in the top bar and follow section 3.
 
 On your own computer there is no login: the app only answers on `127.0.0.1`, and you are an admin.
 
@@ -45,10 +65,16 @@ The app never shows these keys; the **Access** tab only says *set* or *not set*.
 
 | Where | What you get |
 |---|---|
-| **Top bar** | Period (1 / 3 / 6 / 12 months, all, custom) and project filter. Numbers update instantly. |
-| **Left list** | Every person found in the repos, with PR count and overall score. |
+| **Top bar** | Period (1 / 3 / 6 / 12 months, all, custom), a type-to-search **project** box, a **Find a person** box that jumps straight to someone, and the **light / dark** switch (the choice is remembered; without one the page follows your system). Numbers update instantly. |
+| **Left list** | Every person found in the repos, with PR count and overall score. **‹ Hide** (or **☰ People** in the top bar) closes it to give the page the full width; a **›** tab on the left edge brings it back, and the choice is remembered. |
 | **Overview** | The home page. A team score ring and ten headline numbers (PRs, blockers, tests, rework, PR size, direct pushes...) each compared with the previous period; quality over time; score by area (radar); how scores are spread; issues by severity; what happened to review comments; projects and PR size against score; who is doing well and who could use coaching; reviewer quality; the PRs that need attention; and a colour-coded scorecard of every person. Click a project, person or PR to drill in. |
-| **Person page** | Score ring, rank, comparison with the team average, radar and bars by area (the line marks the team), monthly trend, projects, PR outcomes, issues by severity, and tabs for **Pull requests**, **As reviewer**, **Direct pushes**. |
+| **Person page** | Score ring, rank, comparison with the team average, radar and bars by area (the line marks the team), monthly trend, projects, PR outcomes, issues by severity, and a row of links to its own pages: **Summary**, **Pull requests**, **As reviewer**, **Direct pushes**, **Issues in their code** and **Feedback**. Each page has its own address (`#/people/<id>/prs` and so on), loads only its own data (so it opens fast) and works with the browser's back button. |
+| **Daily** (top bar, admins and viewers) | The project manager's view: **who changed what, in which project, day by day**. Pick Today, Yesterday, the last 7, 14, 30 or 90 days, or any From/To dates (or step a day at a time), and optionally one person; the project box in the top bar filters by project. Shows commits, PRs opened and merged, **changes requested**, files and lines changed (of the PRs merged), PRs merged with no approval, active people and projects, each against the previous period of the same length, a day-by-day chart and table (weekly for ranges over 62 days), who and which project tables, and a details list of commits, PRs and change requests. Click a day to see only that day. Dates are UTC. Commits exclude merge commits and bots. If nobody on the team uses GitHub's Request changes the count stays 0, and the page says so; inline review comments are shown next to it. |
+| **Branches** (top bar, admins and viewers) | For a repo that keeps **one long-lived branch per app or deployment** (for example `instapract-android`: one branch each for Instapract, Hayat, Alkalma, Ison, Halek, Sanad). One row per branch: commits in the period, how many came through a feature-branch PR and how many went **straight in with no PR**, who committed, PRs merged into it and how many without approval. Click a branch for every commit with its author and review status. Direct commits on these branches also show in each person's feedback, with the branch name. A commit counts as reviewed only when a PR from a feature branch contains it; a PR between two deployment branches is a promotion and does not count. Set the branches with `py audit.py branches --repo owner/name --set Label=branch ...` (or `POST /api/branches`), then refresh the data. The repo audit also checks each of these branches for protection rules. |
+| **Repo audit** (top bar, admins and viewers) | Checks whether the repos are set up properly, **only when an admin presses Run the audit** (read-only GitHub calls, no LLM, no cost). Per repo: a grade A to F and score, and findings in six areas: *Branch rules* (PR required, approvals, required checks, force-push and deletion blocked, admins bound), *CI / automation* (is there CI, does it run on pull requests, does it test, lint, build), *Security* (code scanning, dependency updates, secret scanning, committed secrets, open alerts), *Repo hygiene* (README, .gitignore, CODEOWNERS, PR template, lockfile, licence), *Settings* and *Team behaviour* (PRs merged without approval, with red CI, direct pushes: the rules as practised, from the collected PR data). The overview groups the same problem across repos into one **What to do first** list; a repo page lists every check, what to change, and **ready-to-copy files** built from the detected stack (CI workflow, CodeQL, dependabot.yml, gitleaks, CODEOWNERS, PR template, branch-rule checklist). A check the token is not allowed to read shows as **Unknown**, never as passed or failed, and the page says which token permission to add (e.g. *Administration: read* for branch rules). Also `py audit.py repo-audit --show`. |
+| **Feedback for the 1:1** (top of a person's page, admins) | Three tabs. **Strict** (the default) is the plain version, in a fixed format: *Verdict* (score and level), *Mistakes* (each with the PR), *Where you are lacking*, *What must change* (each with a measurable target), *What is working*, *Checked at the next review* and *Questions for you*. It speaks to the developer as "you" and softens nothing. **AI-written** is the same facts and format written by the model (needs `ANTHROPIC_API_KEY`; press **Write with AI**). **Coaching tone** is the gentler version. **Copy as text** and **Print / save as PDF** work on the tab you are on, and there is a box for **your notes from the 1:1**. Others see only the coaching tone; the strict text, AI text and your notes are admin-only. |
+| **PDF report** (admins) | **Download PDF** on a person's feedback gives a two-page report: scorecard, the four areas against the team, key numbers and the strict feedback. From the command line, `audit.py report --people login1 login2 --out exports` writes one PDF each, and adding `--eml --email login=address --cc address` also writes an **unsent** `.eml` draft per person (To, Cc and the PDF attached) that opens in Outlook; nothing is ever sent by the app. Needs `pip install -r requirements-report.txt`. The `exports/` folder is not committed. |
+| **1:1 mode** (top bar, admins) | Everyone with scored work, lowest scores first, with warning chips (blockers, merges without approval, notes) and a search box; **☰ People list** hides the list. Pick a person: **To discuss** opens their strict feedback in large type with your notes beside it, and **Full profile** shows the numbers behind it (overview with the team comparison, trend and weakest PRs, then pull requests, reviews given, direct pushes and issues in their code). **Print everyone** makes one page per person; **Write everyone with AI** writes them all in one job. |
 | **Click a PR** | 1:1 talking points, commit messages, code issues (and whether the reviewer caught them), the review conversation with each comment marked valid / nitpick / invalid and fixed / dismissed / open, and which model scored it. |
 | **Standards** | The rules every PR is scored against, shown as a readable page. |
 
@@ -132,7 +158,7 @@ One container runs everything: dashboard, admin screens and the background worke
 3. **Create the GitHub OAuth app** (lets people sign in with GitHub): [docs/github-oauth-setup.md](docs/github-oauth-setup.md).
 4. **Fill in `.env`** on the server (see `.env.example`, block 4): `PUBLIC_URL`, the OAuth id and secret,
    `AUDIT_SESSION_SECRET` (a long random string), `ADMIN_USERS`, optionally `VIEWER_PASSWORD`.
-5. **Start:** `docker compose up -d --build`. Open `PUBLIC_URL`. Put **HTTPS** in front (nginx/Caddy or the
+5. **Start:** with Docker, `docker compose up -d --build` (Docker Desktop or Docker Engine must be running). Open `PUBLIC_URL`. Put **HTTPS** in front (nginx/Caddy or the
    cloud's load balancer). `GET /healthz` is the health check. Without Docker: `pip install -r requirements-llm.txt`,
    set the same variables, `python3 audit.py serve --host 0.0.0.0`.
 
@@ -201,6 +227,7 @@ py audit.py score --engine llm --batch --repos org/a             # half price, s
 py audit.py score --engine heuristic --months 3                  # free rule-based
 py audit.py collect --org myorg --months 3                       # collect only
 py audit.py backup --out audit-backup.db                         # consistent copy of the database
+py audit.py repo-audit --show                                     # audit repo rules, CI and settings (read-only)
 py audit.py status | people | pending | ingest | merge-users | --help
 ```
 
@@ -226,11 +253,13 @@ py audit.py status | people | pending | ingest | merge-users | --help
 | `audit.py`, `envfile.py` | command line; `.env` reader |
 | `server.py`, `auth.py` | web server, API, roles; sign-in, sessions, CSRF |
 | `jobs.py` | background worker: collect, score, estimate, batch, cancel, resume, automatic refresh |
+| `repo_audit.py` | the repo audit: collects facts with read-only GitHub calls, evaluates them into findings, score and grade, and builds the starter files |
+| `feedback.py`, `report.py` | builds the per-person feedback: strict, coaching and AI-written, plus 1:1 notes; PDF report and e-mail drafts |
 | `scoring.py`, `routing.py`, `skill.py` | scoring engines; model rules and prices; the skill loader |
 | `control.py`, `store.py`, `schema.sql`, `github.py` | settings and jobs; database and dashboard queries; table layout; read-only GitHub client |
-| `skills/pr-scoring/` | the scoring skill: `SKILL.md`, `rubric.md`, `agents/`, `models.json` (model prices, default rules) |
+| `skills/pr-scoring/` | the scoring skill: `SKILL.md`, `rubric.md`, `agents/`, `models.json` (model prices, default rules), and `feedback.md` (how the AI writes the strict feedback: edit it in **Skill & models** to change the format or wording) |
 | `STANDARDS.md` | pointer to `skills/pr-scoring/rubric.md` |
-| `dashboard/` | `index.html` (pages), `charts.js` (SVG chart library), `admin.js` (admin screens), `login.html` |
+| `dashboard/` | `index.html` (pages, router, theme), `charts.js` (SVG chart library), `daily.js` (daily activity), `profile.js` (full profile in 1:1 mode), `branches.js`, `repoaudit.js`, `admin.js` (admin screens, at `#/admin/<page>`), `login.html` |
 | `docs/github-oauth-setup.md` | creating the GitHub OAuth app |
 | `Dockerfile`, `docker-compose.yml`, `requirements-llm.txt` | hosting |
 | `tests/` | offline self-tests with fake GitHub, AI and sign-in: `py tests\app_test.py` |

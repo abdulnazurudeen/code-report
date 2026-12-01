@@ -176,6 +176,20 @@ CREATE TABLE IF NOT EXISTS runs (
 
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 
+-- Indexes for the joins the dashboard runs on every page (without them each PR row triggers table scans)
+CREATE INDEX IF NOT EXISTS ix_commits_pr      ON commits(pr_id);
+CREATE INDEX IF NOT EXISTS ix_reviews_pr      ON reviews(pr_id, reviewer_uid);
+CREATE INDEX IF NOT EXISTS ix_threads_pr      ON review_threads(pr_id);
+CREATE INDEX IF NOT EXISTS ix_comments_pr     ON comments(pr_id, kind);
+CREATE INDEX IF NOT EXISTS ix_comments_thread ON comments(thread_id);
+CREATE INDEX IF NOT EXISTS ix_thread_eval_pr  ON thread_evaluations(pr_id, head_sha, rubric_version);
+CREATE INDEX IF NOT EXISTS ix_reviewer_eval   ON reviewer_evaluations(pr_id, head_sha, rubric_version);
+CREATE INDEX IF NOT EXISTS ix_contrib_pr      ON pr_contributions(pr_id, head_sha, rubric_version);
+CREATE INDEX IF NOT EXISTS ix_rework_pr       ON rework_links(pr_id);
+CREATE INDEX IF NOT EXISTS ix_rework_orig     ON rework_links(original_pr);
+CREATE INDEX IF NOT EXISTS ix_pr_activity     ON pull_requests(activity_at);
+CREATE INDEX IF NOT EXISTS ix_eval_pr         ON pr_evaluations(pr_id, head_sha);
+
 -- ===== Application / control-plane tables (the web app: settings, who may log in, background jobs) =====
 -- Non-secret settings only (model routing, limits, schedule). API keys and tokens live in environment variables.
 CREATE TABLE IF NOT EXISTS settings (
@@ -225,10 +239,56 @@ CREATE TABLE IF NOT EXISTS job_events (
 );
 CREATE INDEX IF NOT EXISTS ix_job_events ON job_events(job_id, id);
 
+-- Strict feedback written by the model for one person (latest only), and the manager's own notes from 1:1s.
+CREATE TABLE IF NOT EXISTS feedback_notes (
+  uid TEXT PRIMARY KEY, since TEXT, until TEXT, text TEXT, model TEXT, skill_hash TEXT, cost_usd REAL, created_at TEXT, created_by TEXT
+);
+CREATE TABLE IF NOT EXISTS meeting_notes (
+  id INTEGER PRIMARY KEY, uid TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT, created_by TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_meeting_notes ON meeting_notes(uid, id);
+
 -- Edited copies of the scoring skill (SKILL.md, rubric, agents). The files in the repo are the default.
 CREATE TABLE IF NOT EXISTS skill_versions (
   hash TEXT PRIMARY KEY, created_at TEXT, created_by TEXT, note TEXT, files TEXT   -- files: JSON {name: text}
 );
+
+-- Repos where each deployment / app has its own long-lived branch (one repo, many branches): the branches to review.
+CREATE TABLE IF NOT EXISTS tracked_branches (
+  full_name TEXT NOT NULL, branch TEXT NOT NULL, label TEXT, enabled INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (full_name, branch)
+);
+-- Every commit seen on a tracked branch within the collected window (its author and whether a feature PR contained it).
+CREATE TABLE IF NOT EXISTS branch_commits (
+  repo_id INTEGER NOT NULL, branch TEXT NOT NULL, sha TEXT NOT NULL,
+  author_uid TEXT, authored_at TEXT, message TEXT, is_merge INTEGER DEFAULT 0, via_pr INTEGER,   -- via_pr: number of the feature PR that contains it
+  PRIMARY KEY (repo_id, branch, sha)
+);
+CREATE INDEX IF NOT EXISTS ix_branch_commits_date ON branch_commits(repo_id, branch, authored_at);
+
+-- Size of a PR without generated files (lockfiles, snapshots, minified, images), so 'too big to review' is not inflated by package-lock.json
+CREATE TABLE IF NOT EXISTS pr_sizes (
+  pr_id      INTEGER PRIMARY KEY REFERENCES pull_requests(id),
+  head_sha   TEXT,
+  total      INTEGER,      -- additions + deletions as GitHub reports
+  reviewable INTEGER,      -- the same without generated files
+  excluded   TEXT          -- JSON [{file, lines}] of what was left out
+);
+
+-- Repo audits (run on request): one row per repo per run; the newest row per repo is the current state.
+CREATE TABLE IF NOT EXISTS repo_audits (
+  id              INTEGER PRIMARY KEY,
+  full_name       TEXT NOT NULL,
+  run_at          TEXT NOT NULL,
+  job_id          INTEGER,
+  score           INTEGER, grade TEXT, coverage INTEGER,
+  counts          TEXT,        -- JSON {critical, high, medium, low} failing findings
+  permission_gaps TEXT,        -- JSON list of checks the token could not read
+  facts           TEXT,        -- JSON as collected
+  findings        TEXT,        -- JSON list
+  templates       TEXT         -- JSON {key: {title, filename, content, note}}
+);
+CREATE INDEX IF NOT EXISTS ix_repo_audits ON repo_audits(full_name, run_at);
 
 -- Latest evaluation for the PR's current code under the current rubric
 CREATE VIEW IF NOT EXISTS v_pr AS

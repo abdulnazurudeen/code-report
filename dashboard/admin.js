@@ -6,6 +6,7 @@ const E = s => (s ?? "").toString().replace(/[&<>"']/g, c => ({"&":"&amp;","<":"
 const Q = (s, r = document) => r.querySelector(s);
 const QA = (s, r = document) => [...r.querySelectorAll(s)];
 const main = () => document.getElementById("main");
+let seqOwner = 0;
 const money = v => v == null ? "–" : "$" + (+v).toFixed(v < 1 ? 3 : 2);
 const when = s => s ? s.replace("T", " ").slice(0, 16) : "–";
 const bdg = (t, c) => `<span class="badge ${c || "s-na"}">${E(t)}</span>`;
@@ -29,8 +30,10 @@ function toast(msg, bad) {
 const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, true); } };
 
 function show(name, arg) {
-  stopTimer();
+  stopTimer(); seqOwner++;
   document.body.classList.add("admin-view");
+  if (!views[name]) name = "run";
+  try { if (location.hash !== "#/admin/" + name) history.replaceState(null, "", location.pathname + location.search + "#/admin/" + name); } catch (e) { /* keep going */ }
   QA("[data-admin]").forEach(b => b.classList.toggle("on", b.dataset.admin === name));
   main().innerHTML = `<div class="empty">Loading…</div>`;
   return views[name](arg).catch(e => { main().innerHTML = `<div class="card"><b>Could not load:</b> ${E(e.message)}</div>`; });
@@ -38,7 +41,9 @@ function show(name, arg) {
 
 /* ================================================================== Run */
 async function run() {
+  const my = seqOwner;
   const [st, gh, tracked] = await Promise.all([call("GET", "/api/settings"), call("GET", "/api/github/repos").catch(e => ({error: e.message, repos: []})), call("GET", "/api/repos")]);
+  if (my !== seqOwner) return;                       // the user already went to another page
   const sel = new Set(Admin.preset || []); Admin.preset = null;
   let filter = "", recentOnly = true;
   const months = () => Q("#r-period").value === "custom" ? null : +Q("#r-period").value;
@@ -133,7 +138,9 @@ async function run() {
 
 /* ================================================================== Jobs */
 async function jobs(openId) {
+  const my = seqOwner;
   const list = await call("GET", "/api/jobs");
+  if (my !== seqOwner) return;
   main().innerHTML = `<div class="card"><h3>Jobs</h3><div class="scroll"><table><thead><tr><th>#</th><th>What</th><th>Status</th><th>Progress</th><th class="n">Cost</th><th>By</th><th>Started</th></tr></thead>
     <tbody>${list.map(j => `<tr class="click" data-id="${j.id}"><td>${j.id}</td><td>${E(j.kind)} ${E(describe(j))}</td><td>${bdg(j.status, statusCls[j.status])}</td>
       <td>${j.progress_total ? `${j.progress_done}/${j.progress_total}` : "–"}</td><td class="n">${money(j.cost_usd)}</td><td>${E(j.created_by || "")}</td><td class="nw">${when(j.started_at || j.created_at)}</td></tr>`).join("") ||
@@ -142,7 +149,7 @@ async function jobs(openId) {
   const open = openId || (list.find(j => j.status === "running" || j.status === "queued") || {}).id;
   if (open) detail(open);
 }
-const describe = j => { const p = j.params || {}; return j.kind === "try" ? `${p.repo}#${p.number}` : `${(p.repos || []).length} repo(s), ${p.score || ""}${p.batch ? " batch" : ""}`; };
+const describe = j => { const p = j.params || {}; return j.kind === "feedback" ? `strict feedback for ${(p.uids || []).length || "everyone"}` : j.kind === "try" ? `${p.repo}#${p.number}` : `${(p.repos || []).length} repo(s), ${p.score || ""}${p.batch ? " batch" : ""}`; };
 
 async function detail(id) {
   stopTimer();
@@ -158,13 +165,20 @@ async function detail(id) {
       ${j.progress_total ? `<progress max="100" value="${pct}" style="width:100%;margin:10px 0"></progress><div class="small muted">${j.progress_done} of ${j.progress_total} PRs · ${(j.input_tokens || 0).toLocaleString()} tokens in, ${(j.output_tokens || 0).toLocaleString()} out · ${money(j.cost_usd)}</div>` : ""}
       ${j.error ? `<div class="note bad">${E(j.error)}</div>` : ""}
       <div class="small muted" style="margin:8px 0">${E(describe(j))} · by ${E(j.created_by || "?")} · ${when(j.created_at)}${j.finished_at ? " → " + when(j.finished_at) : ""}</div>
-      ${j.kind === "try" ? tryResult(s) : refreshSummary(s)}
+      ${j.kind === "try" ? tryResult(s) : j.kind === "feedback" ? feedbackSummary(s) : refreshSummary(s)}
       <details ${live ? "open" : ""}><summary>Log (${j.events.length})</summary><pre class="log">${j.events.map(e => `${E(e.ts.slice(11, 19))} ${e.level === "info" ? "" : "[" + E(e.level) + "] "}${E(e.message)}`).join("\n")}</pre></details></div>`;
     const c = Q("#j-cancel"); if (c) c.onclick = guard(async () => { await call("POST", `/api/jobs/${id}/cancel`); toast("Cancel requested"); draw(); });
     if (!live) stopTimer();
   };
   await draw().catch(e => toast(e.message, true));
   timer = setInterval(() => draw().catch(() => {}), 2000);
+}
+function feedbackSummary(s) {
+  if (!s || s.written == null) return "";
+  return `<div class="kpis"><div class="kpi"><div class="v">${s.written}</div><div class="l">written (${E(s.model || "")})</div></div><div class="kpi"><div class="v">${(s.failed || []).length}</div><div class="l">failed</div></div>
+    <div class="kpi"><div class="v">${(s.skipped || []).length}</div><div class="l">skipped (no scored PRs)</div></div></div>
+    ${(s.failed || []).map(f => `<div class="note bad"><b>${E(f.person)}</b>: ${E(f.error)}</div>`).join("")}
+    <div class="small muted">Open <b>1:1 mode</b> or a person's page to read it.</div>`;
 }
 function refreshSummary(s) {
   if (!s || !s.repos) return "";
@@ -188,7 +202,9 @@ function tryResult(s) {
 
 /* ================================================================== Repos */
 async function repos() {
+  const my = seqOwner;
   const [rows, st] = await Promise.all([call("GET", "/api/repos"), call("GET", "/api/settings")]);
+  if (my !== seqOwner) return;
   const sc = st.schedule || {};
   main().innerHTML = `<div class="card"><h3>Tracked repositories</h3>
     <p class="muted small">Tracked repos are what scheduled runs refresh, and the default when a run has no repos selected. Pick and add them from the <b>Run</b> screen, or type one here.</p>
@@ -222,7 +238,9 @@ async function repos() {
 /* ================================================================== Skill & models */
 async function skillView(tab) {
   tab = typeof tab === "string" ? tab : "routing";
+  const my = seqOwner;
   const [rt, sk] = await Promise.all([call("GET", "/api/routing"), call("GET", "/api/skill")]);
+  if (my !== seqOwner) return;
   let rules = JSON.parse(JSON.stringify(rt.rules));
   let draft = JSON.parse(JSON.stringify(sk.files)), cur = "SKILL.md", dirty = false, preview = false;
   const help = (title, html) => `<details class="card help" open><summary><b>${E(title)}</b></summary><div class="small" style="margin-top:8px;line-height:1.55">${html}</div></details>`;
@@ -335,7 +353,9 @@ async function skillView(tab) {
 
 /* ================================================================== Access & settings */
 async function access() {
+  const my = seqOwner;
   const [st, u] = await Promise.all([call("GET", "/api/settings"), call("GET", "/api/users")]);
+  if (my !== seqOwner) return;
   const flag = (ok, label, hint, yes = "set", no = "not set") => `<tr><td>${E(label)}</td><td>${ok ? bdg(yes, "s-good") : bdg(no, "s-bad")}</td><td class="small muted">${E(hint)}</td></tr>`;
   main().innerHTML = `<div class="card"><h3>Server configuration <span class="small muted">(read-only: keys are environment variables, never entered or shown here)</span></h3>
     ${st.problems.map(p => `<div class="note bad">${E(p)}</div>`).join("")}
@@ -366,5 +386,5 @@ async function access() {
 }
 
 const views = {run, jobs, repos, skill: skillView, access};
-window.Admin = {show, stop: stopTimer, preset: null};
+window.Admin = {show, stop: () => { seqOwner++; stopTimer(); }, preset: null};
 })();
