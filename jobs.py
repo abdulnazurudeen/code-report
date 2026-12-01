@@ -39,7 +39,8 @@ def shared_pr(db, pr_id):
 
 def effective_schedule(db):
     """The automatic-refresh settings in force: what an admin saved in the UI, else what the environment asks for.
-      AUTO_REFRESH_HOURS=6   switch it on (needs GITHUB_TOKEN); AUTO_REFRESH_MONTHS=1 how far back each run looks
+      AUTO_REFRESH_HOURS=0.5 switch it on (needs GITHUB_TOKEN); a run every 30 minutes (15 minutes at the fastest)
+      AUTO_REFRESH_DAYS=3    how far back the frequent runs look; once a day a full run looks AUTO_REFRESH_MONTHS=1 months back
       AUTO_SCORE=none|heuristic|llm   what to do after collecting (default none: data only, no cost)
       AUTO_MAX_USD=5         spend cap per run when scoring with the LLM"""
     saved = control.get_setting(db, "schedule")
@@ -50,7 +51,7 @@ def effective_schedule(db):
         if hours > 0:
             return {"enabled": True, "every_hours": hours, "months": int(os.environ.get("AUTO_REFRESH_MONTHS") or 1),
                     "score": os.environ.get("AUTO_SCORE", "none"), "max_usd": float(os.environ.get("AUTO_MAX_USD") or 5),
-                    "all_org": True, "source": "environment"}
+                    "days": int(os.environ.get("AUTO_REFRESH_DAYS") or 3), "all_org": True, "source": "environment"}
     except ValueError:
         pass
     return {"enabled": False, "source": "none"}
@@ -533,7 +534,7 @@ class JobRunner(threading.Thread):
         if not s["enabled"] or not github.token_present():
             return
         last = control.get_setting(db, "schedule_last")
-        every = max(1, float(s.get("every_hours") or 24)) * 3600
+        every = max(0.25, float(s.get("every_hours") or 24)) * 3600
         if last and time.time() - last < every:
             return
         if db.execute("SELECT 1 FROM jobs WHERE status IN ('queued','running') LIMIT 1").fetchone():
@@ -542,6 +543,13 @@ class JobRunner(threading.Thread):
         if score == "llm" and not scoring.api_key_present():
             score = "none"                               # never fail a scheduled run just because the key is missing
         params = {"months": s.get("months", 1), "score": score, "max_usd": s.get("max_usd"), "collect": True}
+        # frequent runs only look at the last few days (quick, light on the GitHub limits); once a day a full run catches late changes
+        full = control.get_setting(db, "schedule_full")
+        if full and time.time() - full < 24 * 3600 and int(s.get("days") or 3) > 0:
+            import datetime
+            params = {**params, "since": (datetime.date.today() - datetime.timedelta(days=int(s.get("days") or 3))).isoformat()}
+        else:
+            control.set_setting(db, "schedule_full", time.time(), "scheduler")
         if not any(r["enabled"] for r in control.list_tracked(db)):
             org = os.environ.get("GITHUB_ORG", "").strip()
             if not (s.get("all_org") and org):

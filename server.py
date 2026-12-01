@@ -89,6 +89,16 @@ def is_loopback(host):
     return host in ("127.0.0.1", "localhost", "::1")
 
 
+def _hours(v):
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        raise ValueError("every_hours must be a number")
+    if not 0.25 <= v <= 720:
+        raise ValueError("every_hours must be between 0.25 (15 minutes) and 720")
+    return v
+
+
 def clean_job_params(kind, b):
     """Whitelist and type-check job parameters from the browser."""
     if kind == "refresh":
@@ -638,7 +648,7 @@ def serve(db_path, port, open_browser=False, host="127.0.0.1", readonly=False, p
                     control.del_setting(db, "schedule")
                 elif "schedule" in b:
                     s = b["schedule"] or {}
-                    sc = {"enabled": bool(s.get("enabled")), "every_hours": _int(s.get("every_hours", 24), "every_hours", 1, 720),
+                    sc = {"enabled": bool(s.get("enabled")), "every_hours": _hours(s.get("every_hours", 24)), "days": _int(s.get("days", 3), "days", 0, 31),
                           "months": _int(s.get("months", 1), "months", 1, 36), "score": s.get("score", "none"),
                           "all_org": bool(s.get("all_org"))}
                     if sc["score"] not in ("llm", "heuristic", "none"):

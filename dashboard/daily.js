@@ -70,7 +70,7 @@ const Daily = (() => {
           <label class="small muted">From</label><input type="date" id="dFrom" value="${st.since}"><label class="small muted">To</label><input type="date" id="dTo" value="${st.until}">
           <button id="dPrev" title="Previous day" aria-label="Previous day">‹</button><button id="dNext" title="Next day" aria-label="Next day">›</button>
           <input id="dWho" list="dPeople" placeholder="All people (type to search)" value="${esc(who)}" style="min-width:210px" autocomplete="off"><datalist id="dPeople">${everyone.map(w => `<option value="${esc(w)}"></option>`).join("")}</datalist>
-          <span class="small muted">Project: use the box in the top bar.</span></div></div>
+          <span class="small muted">Project: use the box in the top bar.</span>${ME.role === "admin" ? `<button id="dNow" title="Ask GitHub for the last 3 days now">↻ Refresh now</button>` : ""}<span class="small muted" title="${esc(meta.last_run || "")}">Data collected ${esc(ago(meta.last_run))}. The app also refreshes by itself.</span></div></div>
       ${stale}
       <div class="kpis">
         ${kp(num(T.commits), "Commits", {delta: dlt(T.commits, pv && pv.commits)})}${kp(num(T.opened), "PRs opened", {delta: dlt(T.opened, pv && pv.prs_opened)})}${kp(num(T.merged), "PRs merged", {delta: dlt(T.merged, pv && pv.prs_merged)})}
@@ -163,6 +163,14 @@ const Daily = (() => {
     const all = $("#dAll"); if (all) all.onclick = e => { e.preventDefault(); select(""); };
 
     // controls
+    const now = $("#dNow"); if (now) now.onclick = async () => {
+      now.disabled = true; now.textContent = "Refreshing…";
+      try {
+        const job = await send("POST", "/api/jobs", {kind: "refresh", since: addDays(today(), -3), score: "none"});
+        for (let i = 0; i < 150; i++) { await new Promise(r => setTimeout(r, 2000)); const j = await api(`/api/jobs/${job.id}`); if (j && !["queued", "running"].includes(j.status)) { if (j.error) throw new Error(j.error); break; } }
+        flash("Data refreshed"); const m = await api("/api/meta"); if (m) { paintMeta(m); FRESH = freshStamp(m); } show();
+      } catch (e) { flash(e.message, true); now.disabled = false; now.textContent = "↻ Refresh now"; }
+    };
     document.querySelectorAll("#dq button").forEach(b => b.onclick = () => { const q = QUICK[+b.dataset.q]; setRange(q[1], q[2]); show(); });
     const apply = () => { const a = $("#dFrom").value, b = $("#dTo").value; if (!a || !b) return; if (a > b) { flash("The start date is after the end date", true); return; } st.since = a; st.until = b; st.sel = ""; show(); };
     $("#dFrom").onchange = $("#dTo").onchange = apply;

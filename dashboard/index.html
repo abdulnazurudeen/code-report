@@ -343,6 +343,25 @@ const api = p => fetch(location.origin + p, {credentials: "same-origin"}).then(r
 let ME = {role: "viewer"};
 const params = new URLSearchParams(location.search), KIOSK = params.get("kiosk") === "1";
 
+let FRESH = null;
+const freshStamp = m => [m.last, m.last_run, m.pending_eval].join("|");
+const ago = iso => { if (!iso) return "never"; const s = Math.max(0, (Date.now() - new Date(iso.length <= 10 ? iso + "T00:00:00Z" : iso).getTime()) / 1000); return s < 90 ? "just now" : s < 5400 ? Math.round(s / 60) + " min ago" : s < 129600 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " days ago"; };
+function paintMeta(m){
+  $("#meta").textContent = `Data ${m.first ? d10(m.first)+" → "+d10(m.last) : "empty"} · last sync ${m.last_run ? ago(m.last_run) : "never"} ${m.pending_eval != null ? ` · ${m.pending_eval} PRs awaiting evaluation` : ""} · rubric ${m.rubric_version}${m.engines&&m.engines.heuristic?` · ${m.engines.heuristic} rule-based estimates`:""}`;
+  $("#meta").title = m.last_run ? "Last collected from GitHub: " + m.last_run : "";
+}
+async function pollFresh(){
+  if (document.hidden || KIOSK) return;
+  const m = await api("/api/meta"); if (!m) return;
+  paintMeta(m);
+  const st = freshStamp(m);
+  if (FRESH !== null && st !== FRESH) {
+    FRESH = st;
+    const busy = document.body.classList.contains("admin-view") || $("#drawer").classList.contains("open") || /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "");
+    if (!busy) { flash("New data arrived, page updated"); refresh(); }
+  }
+  FRESH = st;
+}
 async function boot(){
   ME = await api("/api/me"); if (!ME) return;
   document.body.classList.toggle("kiosk", KIOSK);
@@ -358,7 +377,8 @@ async function boot(){
   }
   const m = await api("/api/meta");
   REPOS = m.repos; $("#repoList").innerHTML = m.repos.map(r => `<option value="${esc(r)}"></option>`).join("");
-  $("#meta").textContent = `Data ${m.first ? d10(m.first)+" → "+d10(m.last) : "empty"} · last sync ${m.last_run ? d10(m.last_run) : "never"} ${m.pending_eval != null ? ` · ${m.pending_eval} PRs awaiting evaluation` : ""} · rubric ${m.rubric_version}${m.engines&&m.engines.heuristic?` · ${m.engines.heuristic} rule-based estimates`:""}`;
+  paintMeta(m); FRESH = freshStamp(m);
+  setInterval(pollFresh, 60 * 1000);                      // pick up data the automatic refresh collected, without a page reload
   await refresh();
   if (KIOSK) {                                    // office TV: keep it fresh, optionally cycle through people (?rotate=20 seconds)
     setInterval(refresh, 5 * 60 * 1000);

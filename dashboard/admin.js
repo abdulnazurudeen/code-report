@@ -53,7 +53,7 @@ async function run() {
   <div class="card"><div class="row">${tick(st.github_token, "GitHub token", "GITHUB_TOKEN or a .github_token file: needed to collect")}
     ${tick(st.org, st.org ? "Organisation " + st.org : "GITHUB_ORG", "GITHUB_ORG: lets this page list your repos")}
     ${tick(st.anthropic_key, "Anthropic key", "ANTHROPIC_API_KEY: only needed for LLM scoring")}
-    ${tick(st.schedule && st.schedule.enabled, st.schedule && st.schedule.enabled ? "Auto-refresh every " + st.schedule.every_hours + "h" : "Auto-refresh off", "Repos tab: keeps data current by itself")}</div>
+    ${tick(st.schedule && st.schedule.enabled, st.schedule && st.schedule.enabled ? "Auto-refresh every " + (st.schedule.every_hours < 1 ? Math.round(st.schedule.every_hours * 60) + " min" : st.schedule.every_hours + "h") : "Auto-refresh off", "Repos tab: keeps data current by itself")}</div>
     <p class="small muted" style="margin:8px 0 0"><b>How this page works:</b> 1) choose repos, 2) choose how far back to look and whether to score, 3) press <b>Estimate cost</b> to see what it would do, then <b>Start run</b>. Watch it on the <b>Jobs</b> tab. If you only want fresh data and no scoring, choose <i>Don't score, collect only</i>: it is free.</p></div>
   <div class="card"><h3>1 · Pick repositories ${gh.org ? `<span class="muted small">from ${E(gh.org)}</span>` : ""}</h3>
     ${st.org ? `<label class="chk"><input type="checkbox" id="r-allorg"> or: use <b>every repo of ${E(st.org)}</b> that had activity in the period (no need to pick)</label>` : ""}
@@ -214,11 +214,11 @@ async function repos() {
       <td class="nw"><button data-pause="${E(r.full_name)}" data-en="${r.enabled ? 0 : 1}">${r.enabled ? "Pause" : "Resume"}</button> <button data-rm="${E(r.full_name)}">Remove</button></td></tr>`).join("") || `<tr><td colspan="4" class="empty">Nothing tracked yet.</td></tr>`}</tbody></table></div></div>
     <div class="card"><h3>Automatic refresh ${sc.enabled ? bdg("ON", "s-good") : bdg("OFF")}</h3>
     <p class="muted small">Keeps the data up to date by itself, so you only look at the dashboard. Each run asks GitHub what changed and stores it; it can also score the new PRs.
-    ${sc.source === "environment" ? "Switched on by <code>AUTO_REFRESH_HOURS</code> in the server's .env." : sc.source === "saved" ? "Using the settings saved below." : "Set <code>AUTO_REFRESH_HOURS=6</code> in .env, or turn it on here."}
+    ${sc.source === "environment" ? "Switched on by <code>AUTO_REFRESH_HOURS</code> in the server's .env." : sc.source === "saved" ? "Using the settings saved below." : "Set <code>AUTO_REFRESH_HOURS=0.5</code> in .env, or turn it on here."}
     ${sc.enabled ? `Last run: <b>${st.schedule_last ? when(new Date(st.schedule_last * 1000).toISOString()) : "not yet (first run starts about a minute after the server starts)"}</b>${st.schedule_last ? `, next about <b>${when(new Date((st.schedule_last + (sc.every_hours || 24) * 3600) * 1000).toISOString())}</b>` : ""}.` : ""}
     It needs <code>GITHUB_TOKEN</code>${st.github_token ? "" : " (<b>not set</b>)"}, and either tracked repos above or <code>GITHUB_ORG</code>${st.org ? "" : " (<b>not set</b>)"}.</p>
     <div class="row"><label class="chk"><input type="checkbox" id="s-on" ${sc.enabled ? "checked" : ""}> on</label>
-      every <input id="s-every" type="number" min="1" value="${sc.every_hours || 6}" style="width:70px"> hours · look back <input id="s-months" type="number" min="1" value="${sc.months || 1}" style="width:60px"> month(s) ·
+      every <select id="s-every">${[[0.25, "15 minutes"], [0.5, "30 minutes"], [1, "hour"], [2, "2 hours"], [6, "6 hours"], [12, "12 hours"], [24, "day"]].map(o => `<option value="${o[0]}" ${+(sc.every_hours || 0.5) === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select> · quick runs look back <input id="s-days" type="number" min="0" max="31" value="${sc.days == null ? 3 : sc.days}" style="width:55px"> day(s), a full run once a day looks back <input id="s-months" type="number" min="1" value="${sc.months || 1}" style="width:60px"> month(s) ·
       after collecting: <select id="s-score"><option value="none" ${(sc.score || "none") === "none" ? "selected" : ""}>do nothing (free)</option><option value="heuristic" ${sc.score === "heuristic" ? "selected" : ""}>rule-based estimate (free)</option><option value="llm" ${sc.score === "llm" ? "selected" : ""}>score with the LLM</option></select>
       · spend cap per run $<input id="s-usd" type="number" min="0.01" step="0.01" value="${sc.max_usd || ""}" placeholder="none" style="width:80px"></div>
     <label class="chk" style="margin-top:6px"><input type="checkbox" id="s-allorg" ${sc.all_org ? "checked" : ""}> if no repos are tracked, refresh <b>every active repo of ${E(st.org || "the organisation (set GITHUB_ORG)")}</b></label>
@@ -229,7 +229,7 @@ async function repos() {
   QA("[data-rm]").forEach(b => b.onclick = guard(async () => { if (confirm(`Stop tracking ${b.dataset.rm}? Collected data stays.`)) { await call("DELETE", "/api/repos/" + b.dataset.rm); show("repos"); } }));
   Q("#t-run").onclick = () => { Admin.preset = rows.filter(r => r.enabled).map(r => r.full_name); show("run"); };
   Q("#s-save").onclick = guard(async () => {
-    await call("PUT", "/api/settings", {schedule: {enabled: Q("#s-on").checked, every_hours: +Q("#s-every").value, months: +Q("#s-months").value, score: Q("#s-score").value, max_usd: Q("#s-usd").value || null, all_org: Q("#s-allorg").checked}});
+    await call("PUT", "/api/settings", {schedule: {enabled: Q("#s-on").checked, every_hours: +Q("#s-every").value, days: +Q("#s-days").value, months: +Q("#s-months").value, score: Q("#s-score").value, max_usd: Q("#s-usd").value || null, all_org: Q("#s-allorg").checked}});
     toast("Saved"); show("repos");
   });
   const envBtn = Q("#s-env"); if (envBtn) envBtn.onclick = guard(async () => { await call("PUT", "/api/settings", {schedule_reset: true}); toast("Using the .env setting again"); show("repos"); });

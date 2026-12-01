@@ -54,7 +54,7 @@ Only these matter to begin with:
 | `GITHUB_ORG` | Your organisation name, the `xyz` in `github.com/xyz` | your GitHub URL |
 | `GITHUB_TOKEN` | A **read-only** key so the app can read your PRs. Locally you can instead put the token alone in a file named `.github_token` | GitHub → Settings → Developer settings → Fine-grained tokens. Resource owner: your org. Repository permissions, all *Read-only*: Contents, Pull requests, Metadata (and Commit statuses). If the org asks for approval, an owner approves it under Organization → Settings → Personal access tokens |
 | `ANTHROPIC_API_KEY` | The key for AI scoring (**costs money per PR**). Not needed to collect data or for the free rule-based scoring | https://console.anthropic.com → API keys |
-| `AUTO_REFRESH_HOURS` | Optional: keep the data up to date by itself (section 4) | e.g. `6` |
+| `AUTO_REFRESH_HOURS` | Optional: keep the data up to date by itself (section 4) | e.g. `0.5` |
 
 The app never shows these keys; the **Access** tab only says *set* or *not set*. The full list, with comments, is in
 `.env.example`. Sign-in settings (GitHub OAuth, admins, TV password) are only needed on a shared server (section 5).
@@ -136,9 +136,9 @@ link a person who uses a different email, or to switch someone off.
 
 If the settings are complete, you never need to press Run: the app refreshes by itself.
 
-1. In `.env` set `GITHUB_TOKEN`, `GITHUB_ORG` and **`AUTO_REFRESH_HOURS=6`** (any number of hours), then restart.
-2. About a minute after it starts, and then every 6 hours, it asks GitHub for everything that changed in the last
-   `AUTO_REFRESH_MONTHS` (default 1) and stores it. With no tracked repos it uses **every active repo of the
+1. In `.env` set `GITHUB_TOKEN`, `GITHUB_ORG` and **`AUTO_REFRESH_HOURS=0.5`** (hours between runs: 0.5 is every 30 minutes, 0.25 the fastest), then restart.
+2. About a minute after it starts, and then at that interval, it asks GitHub for everything that changed in the last
+   `AUTO_REFRESH_DAYS` days (default 3, quick), and once a day for the last `AUTO_REFRESH_MONTHS` months (default 1) to catch late changes. The open dashboard checks every minute and updates itself when new data arrives; **Daily** also has a **Refresh now** button for admins. With no tracked repos it uses **every active repo of the
    organisation**; if you track repos on the **Repos** tab, only those.
 3. `AUTO_SCORE` says what happens to the new PRs: `none` (default: just fresh data, no cost, they show as
    "awaiting evaluation"), `heuristic` (free rough score) or `llm` (full AI score, needs `ANTHROPIC_API_KEY`;
@@ -237,7 +237,7 @@ py audit.py status | people | pending | ingest | merge-users | --help
 |---|---|
 | `GITHUB_TOKEN`, `GITHUB_ORG` | collecting; repo picker; org check at sign-in |
 | `ANTHROPIC_API_KEY`, `AUDIT_CONCURRENCY` | LLM scoring; calls in flight at once (1 to 8, default 3) |
-| `AUTO_REFRESH_HOURS`, `AUTO_REFRESH_MONTHS`, `AUTO_SCORE`, `AUTO_MAX_USD` | automatic refresh (section 4) |
+| `AUTO_REFRESH_HOURS`, `AUTO_REFRESH_DAYS`, `AUTO_REFRESH_MONTHS`, `AUTO_SCORE`, `AUTO_MAX_USD` | automatic refresh (section 4) |
 | `PUBLIC_URL`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, `AUDIT_SESSION_SECRET` | GitHub sign-in |
 | `ADMIN_USERS`, `VIEWER_USERS`, `VIEWER_PASSWORD` | roles and the TV password |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD`, `DASHBOARD_USERS` | HTTP Basic logins for scripts (they are admins) |
